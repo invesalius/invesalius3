@@ -22,6 +22,10 @@ class NodesPanel(wx.Panel):
         self.__selected_node = None
         self.__progress_dialog = None
 
+        #   for MULTI-NODE-QUERIES
+        self.__selected_indices = []
+        self.__selected_nodes = []
+
         self.__session = ses.Session()
 
         # Create the main vertical box sizer
@@ -164,6 +168,21 @@ class NodesPanel(wx.Panel):
         if self.__selected_index is not None:
             self.__list_ctrl.CheckItem(self.__selected_index, True)
 
+        # MULTI-NODE-QUERIES: load variables
+        self.__selected_nodes = (
+                    self.__session.GetConfig("selected_nodes")
+                    if self.__session.GetConfig("selected_nodes")
+                    else []
+                )
+        
+        self.__selected_indices = (
+            [self.__nodes.index(selected_node) for selected_node in self.__selected_nodes] if self.__selected_nodes else []
+        )
+
+        if self.__selected_indices:
+            for selected_index in self.__selected_indices:
+                self.__list_ctrl.CheckItem(selected_index, True)
+            
     def _create_find_box_sizer(self):
         """Create the find box sizer."""
 
@@ -279,20 +298,34 @@ class NodesPanel(wx.Panel):
         self.__selected_index = None
         self.__selected_node = None
 
+        # MULTI-NODE-QUERIES
+        idx = evt.GetIndex()
+
+        # Remove the specific index and node if they exist in the lists
+        if idx in self.__selected_indices:
+            self.__selected_indices.remove(idx)
+            
+        node = self.__nodes[idx]
+        if node in self.__selected_nodes:
+            self.__selected_nodes.remove(node)
+            
+        self.__session.SetConfig("selected_nodes", self.__selected_nodes)
+
     def _on_item_selected(self, evt):
         """checked item handler"""
 
         idx = evt.GetIndex()
-        count_items = self.__list_ctrl.GetItemCount()
-        for index in range(count_items):
-            is_checked = self.__list_ctrl.IsItemChecked(index)
-            if index != idx and is_checked:
-                self.__list_ctrl.CheckItem(index, False)
 
         self.__session.SetConfig("selected_node", self.__nodes[idx])
 
         self.__selected_index = idx
         self.__selected_node = self.__nodes[idx]
+
+        # MULTI-NODE-QUERIES
+        self.__selected_indices.append(idx)
+        self.__selected_nodes.append(self.__nodes[idx])
+
+        self.__session.SetConfig("selected_nodes", self.__selected_nodes)
 
     def _create_form_dialog(self, add_new_dialog):
         """Create the form sizer."""
