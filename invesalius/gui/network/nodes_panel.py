@@ -170,19 +170,21 @@ class NodesPanel(wx.Panel):
 
         # MULTI-NODE-QUERIES: load variables
         self.__selected_nodes = (
-                    self.__session.GetConfig("selected_nodes")
-                    if self.__session.GetConfig("selected_nodes")
-                    else []
-                )
-        
+            self.__session.GetConfig("selected_nodes")
+            if self.__session.GetConfig("selected_nodes")
+            else []
+        )
+
         self.__selected_indices = (
-            [self.__nodes.index(selected_node) for selected_node in self.__selected_nodes] if self.__selected_nodes else []
+            [self.__nodes.index(selected_node) for selected_node in self.__selected_nodes]
+            if self.__selected_nodes
+            else []
         )
 
         if self.__selected_indices:
             for selected_index in self.__selected_indices:
                 self.__list_ctrl.CheckItem(selected_index, True)
-            
+
     def _create_find_box_sizer(self):
         """Create the find box sizer."""
 
@@ -253,36 +255,39 @@ class NodesPanel(wx.Panel):
     def _on_button_check(self, evt):
         """check status button handler"""
 
-        if self.__selected_node is None:
-            wx.MessageBox(_("Please select a node"), _("Error"), wx.OK | wx.ICON_ERROR)
-            return
+        for selected_node in self.__selected_nodes:
+            if selected_node is None:
+                wx.MessageBox(_("Please select a node"), _("Error"), wx.OK | wx.ICON_ERROR)
+                return
 
-        dn = dcm_net.DicomNet(
-            self.__selected_node["ipaddress"],
-            int(self.__selected_node["port"]),
-            self.__selected_node["aetitle"],
-        )
+            dn = dcm_net.DicomNet(
+                selected_node["ipaddress"],
+                int(selected_node["port"]),
+                selected_node["aetitle"],
+            )
 
-        self.__list_ctrl.SetItem(self.__selected_index, 5, "Checking ...")
-        self.__check_button.Disable()
+            selected_index = self.__nodes.index(selected_node)
 
-        dn.RunCEcho(self._on_check_done)
+            self.__list_ctrl.SetItem(selected_index, 5, "Checking ...")
+            self.__check_button.Disable()
 
-    def _on_check_done(self, check, error):
+            dn.RunCEcho(selected_index, self._on_check_done)
+
+    def _on_check_done(self, check, error, selected_index):
         dialog = wx.Dialog(self, title="Node Status")
 
         if error:
             message = "An error occurred while checking the node."
             title = "Error"
-            self.__list_ctrl.SetItem(self.__selected_index, 5, "Error")
+            self.__list_ctrl.SetItem(selected_index, 5, "Error")
         elif check:
             message = "The node is working correctly!"
             title = "Success"
-            self.__list_ctrl.SetItem(self.__selected_index, 5, "Working")
+            self.__list_ctrl.SetItem(selected_index, 5, "Working")
         else:
             message = "The node is not responding."
             title = "Info"
-            self.__list_ctrl.SetItem(self.__selected_index, 5, "No Response")
+            self.__list_ctrl.SetItem(selected_index, 5, "No Response")
 
         dialog = wx.MessageDialog(self, message, title, wx.OK | wx.ICON_INFORMATION)
         dialog.ShowModal()
@@ -304,11 +309,11 @@ class NodesPanel(wx.Panel):
         # Remove the specific index and node if they exist in the lists
         if idx in self.__selected_indices:
             self.__selected_indices.remove(idx)
-            
+
         node = self.__nodes[idx]
         if node in self.__selected_nodes:
             self.__selected_nodes.remove(node)
-            
+
         self.__session.SetConfig("selected_nodes", self.__selected_nodes)
 
     def _on_item_selected(self, evt):
