@@ -1299,6 +1299,7 @@ def _read_cortical_surface(path):
 
 def _read_fieldtrip_workbench(filename, config, points, triangles, transform, files):
     candidates = {}
+    registered = nib.affines.apply_affine(transform, points) if transform is not None else None
     for left_path in files["mid"].values():
         if ".L.midthickness." not in left_path.name:
             continue
@@ -1308,12 +1309,19 @@ def _read_fieldtrip_workbench(filename, config, points, triangles, transform, fi
         left, left_faces = _read_cortical_surface(left_path)
         right, right_faces = _read_cortical_surface(right_path)
         faces = np.concatenate([left_faces, right_faces + len(left)])
-        if len(left) + len(right) == len(points) and np.array_equal(faces, triangles):
+        reference = np.concatenate([left, right])
+        if (
+            len(reference) == len(points)
+            and np.array_equal(faces, triangles)
+            and (registered is None or np.allclose(registered, reference, rtol=0, atol=1e-3))
+        ):
             candidates[left_path.name] = (
                 left_path,
-                np.concatenate([left, right]),
+                reference,
                 (len(left), len(right)),
             )
+    if not candidates and "workbench_surface" not in config:
+        return None
     selected = _source_choice(
         config,
         "workbench_surface",
@@ -1515,11 +1523,13 @@ def _read_fieldtrip_source(filename, data, config):
     mesh_metadata = {}
     workbench = discover_workbench_surfaces(config.get("subject_dir", filename.parent))
     if workbench["mid"]:
-        points, mesh_metadata = _read_fieldtrip_workbench(
+        matched = _read_fieldtrip_workbench(
             filename, config, points, triangles, transform, workbench
         )
-        # Workbench geometry is already in MRI coordinates; only MRI-to-project remains.
-        transform = np.eye(4)
+        if matched is not None:
+            points, mesh_metadata = matched
+            # Workbench geometry is already in MRI coordinates; only MRI-to-project remains.
+            transform = np.eye(4)
     if transform is None:
         raise SourceImportRequired(
             "source_to_scanner_ras",
