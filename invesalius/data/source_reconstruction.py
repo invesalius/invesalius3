@@ -736,18 +736,10 @@ def _read_freesurfer_source_mesh(config, base_dir, sources):
             vertices, faces, metadata = nib.freesurfer.read_geometry(
                 surface_path, read_metadata=True
             )
-        if (
-            vertices.ndim != 2
-            or vertices.shape[1] != 3
-            or not len(vertices)
-            or not np.isfinite(vertices).all()
-            or faces.ndim != 2
-            or faces.shape[1] != 3
-            or not len(faces)
-            or faces.min() < 0
-            or faces.max() >= len(vertices)
-        ):
-            raise ValueError(f"Invalid {side} cortical surface geometry.")
+        try:
+            vertices, faces = _validate_source_mesh(vertices, faces)
+        except ValueError as error:
+            raise ValueError(f"Invalid {side} cortical surface geometry.") from error
         if len(stc.vertices) and stc.vertices.max() >= len(vertices):
             raise ValueError(f"Source vertex IDs exceed the {side} surface vertex count.")
         if "mri" not in config:
