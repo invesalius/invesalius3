@@ -295,7 +295,7 @@ def read_source_config(filename):
     return read_source_reconstruction(config, filename.parent)
 
 
-def read_source_reconstruction(config, base_dir="."):
+def read_source_reconstruction(config, base_dir=".", mat_cache=None):
     """Validate the signal, mesh and alignment before changing the project."""
     base_dir = Path(base_dir)
     if not isinstance(config, dict):
@@ -311,7 +311,7 @@ def read_source_reconstruction(config, base_dir="."):
         config = dict(config)
         config["subject_dir"] = str((base_dir / Path(config["subject_dir"]).expanduser()).resolve())
     filename = base_dir / config[signal_key]
-    sources, mesh = read_source_data(filename, config)
+    sources, mesh = read_source_data(filename, config, mat_cache)
     unit = _signal_unit(config.get("unit", sources[0].unit))
     method = sources[0].method
     if unit.lower() in ("dspm", "sloreta", "eloreta"):
@@ -361,7 +361,7 @@ def read_source_reconstruction(config, base_dir="."):
     )
 
 
-def read_source_data(filename, config):
+def read_source_data(filename, config, mat_cache=None):
     """Detect cortical source formats by their container and documented field signatures."""
     filename = Path(filename).expanduser().resolve()
     if filename.suffix.lower() == ".stc":
@@ -372,7 +372,11 @@ def read_source_data(filename, config):
                 return _read_mne_h5(filename, config), None
     elif filename.suffix.lower() != ".mat":
         raise ValueError("Select an STC, MNE H5, or Brainstorm/FieldTrip MAT source file.")
-    candidates = _mat_source_candidates(_read_mat_file(filename))
+    # Keep decoded MAT data only for the caller's current import and its input prompts.
+    mat_cache = {} if mat_cache is None else mat_cache
+    if filename not in mat_cache:
+        mat_cache[filename] = _read_mat_file(filename)
+    candidates = _mat_source_candidates(mat_cache[filename])
     if not candidates:
         raise ValueError("No Brainstorm or FieldTrip source reconstruction was found in this file.")
     selected = _source_choice(
@@ -1186,6 +1190,25 @@ def _read_brainstorm_source(filename, data, config):
         raise ValueError(
             "Export full Brainstorm time courses with Z-score normalization already applied."
         )
+    components = np.asarray(data.get("nComponents", 1)).item()
+    if components not in (1, 3):
+        raise ValueError("Mixed Brainstorm source components require an explicit source model.")
+    components = int(components)
+    if components == 3:
+        _source_component(config)
+    surface_path = _source_companion(
+        filename,
+        config,
+        "surface_file",
+        "Select the Brainstorm cortex MAT associated with these sources.",
+        data.get("SurfaceFile", data.get("SourceLoc", "")),
+    )
+    mesh = _read_mat_file(surface_path, ("Vertices", "Faces", "Atlas", "Reg"))
+    points, triangles = _validate_source_mesh(
+        mesh.get("Vertices", []), np.asarray(mesh.get("Faces", [])) - 1
+    )
+    points *= 1000.0
+    surface_to_scanner = _brainstorm_to_ras(filename, surface_path, config)
     if not _has_source_values(values):
         kernel = data.get("ImagingKernel", np.empty(0))
         if np.ndim(kernel) != 2 or not np.prod(kernel.shape):
@@ -1235,22 +1258,6 @@ def _read_brainstorm_source(filename, data, config):
                 raise ValueError("Brainstorm averaging counts must be positive and finite.")
             values = values * np.sqrt(recording_average / original_average)
     axis = _source_axis(times)
-    path = _source_companion(
-        filename,
-        config,
-        "surface_file",
-        "Select the Brainstorm cortex MAT associated with these sources.",
-        data.get("SurfaceFile", data.get("SourceLoc", "")),
-    )
-    mesh = _read_mat_file(path, ("Vertices", "Faces", "Atlas", "Reg"))
-    points, triangles = _validate_source_mesh(
-        mesh.get("Vertices", []), np.asarray(mesh.get("Faces", [])) - 1
-    )
-    points *= 1000.0
-    components = np.asarray(data.get("nComponents", 1)).item()
-    if components not in (1, 3):
-        raise ValueError("Mixed Brainstorm source components require an explicit source model.")
-    components = int(components)
     values = _scalar_source_values(values, len(points), axis, config, components)
     method = str(data.get("Function", "")).strip()
     unit = _signal_unit(data.get("DisplayUnits"))
@@ -1261,20 +1268,20 @@ def _read_brainstorm_source(filename, data, config):
     return (source,), (
         points,
         triangles,
-        _brainstorm_to_ras(filename, path, config),
+        surface_to_scanner,
         {
             "vertex_hemispheres": hemispheres,
             "brainstorm_sphere": _brainstorm_sphere(mesh, hemispheres),
-            "brainstorm_surface": path,
+            "brainstorm_surface": surface_path,
             "base_representation": next(
                 (
                     kind
                     for kind in ("pial", "white", "mid", "inflated")
-                    if path.stem.startswith(f"tess_cortex_{kind}_")
+                    if surface_path.stem.startswith(f"tess_cortex_{kind}_")
                 ),
                 "surface",
             ),
-            "subject_files": _brainstorm_surface_files(path.parent),
+            "subject_files": _brainstorm_surface_files(surface_path.parent),
         },
     )
 

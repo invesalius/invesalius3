@@ -802,6 +802,7 @@ class ImportSourceDialog(wx.Dialog):
         Publisher.sendMessage("Maximize volume viewer")
 
     def _import_signal(self, config):
+        mat_cache = {}
         reused_surface = None
         for key, path in self._shared_files.items():
             if key not in config and Path(path).is_file():
@@ -811,7 +812,9 @@ class ImportSourceDialog(wx.Dialog):
         while True:
             try:
                 with wx.BusyCursor():
-                    Publisher.sendMessage("Load source reconstruction", config=config)
+                    Publisher.sendMessage(
+                        "Load source reconstruction", config=config, mat_cache=mat_cache
+                    )
                 self._save_import_settings(config)
                 return True
             except SourceImportRequired as request:

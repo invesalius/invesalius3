@@ -91,14 +91,16 @@ class SourceReconstructionMode:
         Publisher.subscribe(self.select_cross_source, "Set cross focal point")
         Publisher.subscribe(self.cross_tool_changed, "Toggle toolbar item")
 
-    def load(self, filename=None, config=None):
+    def load(self, filename=None, config=None, mat_cache=None):
         """Validate and activate a reconstruction before adding it to the loaded list."""
         if not self.painting.navigation_mode:
             raise ValueError("Switch to navigation mode before loading a source reconstruction.")
         if (filename is None) == (config is None):
             raise ValueError("Provide a source configuration file or import settings.")
         series = (
-            read_source_config(filename) if config is None else read_source_reconstruction(config)
+            read_source_config(filename)
+            if config is None
+            else read_source_reconstruction(config, mat_cache=mat_cache)
         )
         self._activate(series)
         self.reconstructions.append(series)
