@@ -19,20 +19,17 @@
 
 """Import cortical source reconstructions and control their surface display.
 
-Collect source files, anatomy and optional MRI alignment, requesting missing inputs
+Collect source files, anatomy and MRI-to-project transforms, requesting missing inputs
 as readers report them. Send display changes to the EEG/MEG painting mode through
 pubsub and reflect its current state in the task panel.
 """
 
 from pathlib import Path
-from queue import Queue
-from threading import Event, Thread
 
 import numpy as np
 import wx
 
 import invesalius.gui.dialogs as dlg
-from invesalius.data.imagedata_utils import register_image_to_volume
 from invesalius.data.source_reconstruction import (
     MissingSurfaceGeometryError,
     SourceImportRequired,
@@ -42,7 +39,6 @@ from invesalius.data.source_reconstruction import (
 from invesalius.data.visualization.surface_painting_visualizer import SurfacePainting
 from invesalius.i18n import tr as _
 from invesalius.pubsub import pub as Publisher
-from invesalius.reader.others_reader import read_image
 
 
 class TaskPanel(wx.Panel):
@@ -332,8 +328,6 @@ class ImportSourceDialog(wx.Dialog):
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         main_sizer = wx.BoxSizer(wx.VERTICAL)
-        self._automatic_alignment = None
-        self._reference_mri = None
         self._mode = SurfacePainting().modes.get("EEG/MEG")
         self._settings = settings if settings is not None else {}
         self._shared_files = {}
@@ -455,23 +449,13 @@ class ImportSourceDialog(wx.Dialog):
         self.alignment_mode = wx.Choice(
             advanced_parent,
             choices=[
-                _("Align automatically to the project"),
                 _("Already aligned: same scanner RAS coordinates"),
                 _("Load a transformation matrix"),
             ],
         )
-        self.alignment_mode.SetSelection(1)
+        self.alignment_mode.SetSelection(0)
         self.alignment_mode.Bind(wx.EVT_CHOICE, self.OnRegistrationMode)
         advanced_sizer.Add(self.alignment_mode, 0, wx.EXPAND | wx.TOP | wx.BOTTOM, 8)
-        self.align_button = wx.Button(
-            advanced_parent, label=_("Calculate and preview alignment...")
-        )
-        self.align_button.Bind(wx.EVT_BUTTON, self.OnAlign)
-        advanced_sizer.Add(self.align_button, 0, wx.BOTTOM, 8)
-        self.alignment_status = wx.StaticText(
-            advanced_parent, label=_("Calculate alignment and select its reference MRI.")
-        )
-        advanced_sizer.Add(self.alignment_status, 0, wx.EXPAND | wx.BOTTOM, 8)
         self.registration_label = wx.StaticText(
             advanced_parent, label=_("MRI-to-project registration (4 x 4 matrix, mm):")
         )
@@ -487,12 +471,7 @@ class ImportSourceDialog(wx.Dialog):
         )
         advanced_sizer.Add(self.registration, 0, wx.EXPAND | wx.BOTTOM, 8)
         advanced_parent.SetSizer(advanced_sizer)
-        for control in (
-            self.align_button,
-            self.alignment_status,
-            self.registration_label,
-            self.registration,
-        ):
+        for control in (self.registration_label, self.registration):
             control.Hide()
         self.advanced.Collapse()
         main_sizer.Add(self.advanced, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
@@ -531,8 +510,6 @@ class ImportSourceDialog(wx.Dialog):
             self.OnSubjectChanged()
         else:
             self.OnManualSurfaceChanged()
-        self._reference_mri = self._settings["reference_mri"]
-        self._automatic_alignment = self._settings["automatic_alignment"]
         self.registration.SetPath(self._settings["registration"])
         self.alignment_mode.SetSelection(self._settings["alignment_mode"])
         self._shared_files.update(self._settings["shared_files"])
@@ -545,8 +522,6 @@ class ImportSourceDialog(wx.Dialog):
         self._settings.update(
             subject=self.subject.GetPath(),
             surfaces={key: picker.GetPath() for key, picker in self.files.items()},
-            reference_mri=self._reference_mri,
-            automatic_alignment=self._automatic_alignment,
             registration=self.registration.GetPath(),
             alignment_mode=self.alignment_mode.GetSelection(),
             shared_files=self._shared_files.copy(),
@@ -715,11 +690,6 @@ class ImportSourceDialog(wx.Dialog):
         for key in ("lh_surface", "rh_surface"):
             self.files[key].SetPath("")
             self.files[key].Enable(not subject_path)
-        if self._automatic_alignment is not None:
-            self._automatic_alignment = None
-            self.alignment_status.SetLabel(
-                _("Subject changed. Calculate alignment again if needed.")
-            )
         if not subject_path:
             self._show_subject_files({}, _("Use the source mesh or select surfaces manually."))
         else:
@@ -754,11 +724,6 @@ class ImportSourceDialog(wx.Dialog):
                         pial[side] = Path(path).expanduser()
                 except (OSError, ValueError):
                     continue
-            if self._automatic_alignment is not None:
-                self._automatic_alignment = None
-                self.alignment_status.SetLabel(
-                    _("Surfaces changed. Calculate alignment again if needed.")
-                )
             self._show_subject_files(
                 discover_freesurfer_surfaces(pial),
                 _("Using manually selected surfaces."),
@@ -767,20 +732,9 @@ class ImportSourceDialog(wx.Dialog):
             event.Skip()
 
     def OnRegistrationMode(self, event):
-        mode = self.alignment_mode.GetSelection()
-        self.registration_label.Show(mode == 2)
-        self.registration.Show(mode == 2)
-        self.align_button.Show(mode == 0)
-        self.alignment_status.Show(mode == 0)
-        if mode == 0:
-            message = (
-                _("Alignment reviewed and ready to import.")
-                if self._automatic_alignment is not None
-                else _("Calculate alignment and select its reference MRI.")
-            )
-        else:
-            message = _("Surface metadata will be used. Automatic alignment is optional.")
-        self.alignment_status.SetLabel(message)
+        use_matrix = self.alignment_mode.GetSelection() == 1
+        self.registration_label.Show(use_matrix)
+        self.registration.Show(use_matrix)
         self._resize_dialog()
 
     def _select_reference_mri(self, message):
@@ -793,93 +747,6 @@ class ImportSourceDialog(wx.Dialog):
             if dialog.ShowModal() == wx.ID_OK:
                 return Path(dialog.GetPath()).resolve()
         return None
-
-    def _alignment_inputs(self):
-        from invesalius.data.slice_ import Slice
-
-        path = self._reference_mri
-        if path is None or not path.is_file():
-            raise ValueError(_("Select the reference MRI before calculating alignment."))
-        slic = Slice()
-        data = slic.matrix
-        if data is None:
-            raise ValueError(_("Open the anatomical volume in the project first."))
-        world_to_view = slic.get_world_to_invesalius_vtk_affine()[0]
-        spacing = tuple(float(value) for value in slic.spacing)
-        # The project's array is ZYX with its Y axis flipped relative to scanner RAS.
-        voxel_to_view = np.diag([spacing[0], -spacing[1], spacing[2], 1.0])
-        voxel_to_ras = np.linalg.solve(world_to_view, voxel_to_view)
-        path = path.resolve()
-        stat = path.stat()
-        key = (
-            str(path),
-            stat.st_size,
-            stat.st_mtime_ns,
-            id(data),
-            data.shape,
-            voxel_to_ras.tobytes(),
-        )
-        return path, data, voxel_to_ras, key
-
-    def OnAlign(self, event):
-        try:
-            reference = self._select_reference_mri(_("Select the FreeSurfer MRI for alignment"))
-            if reference is None:
-                return
-            self._reference_mri = reference
-            self._automatic_alignment = None
-            self.alignment_status.SetLabel(_("Automatic alignment has not been calculated."))
-            path, data, affine, key = self._alignment_inputs()
-            cancelled = Event()
-            outcome = Queue()
-
-            def calculate():
-                try:
-                    moving_image = read_image(path)
-                    outcome.put(
-                        register_image_to_volume(
-                            moving_image.dataobj, moving_image.affine, data, affine, cancelled
-                        )
-                    )
-                except Exception as error:
-                    outcome.put(error)
-
-            worker = Thread(target=calculate, name="RegisterMRI", daemon=True)
-            with wx.ProgressDialog(
-                _("Align MRI to project"),
-                _("Calculating rigid alignment..."),
-                parent=self,
-                style=wx.PD_APP_MODAL | wx.PD_CAN_ABORT | wx.PD_ELAPSED_TIME,
-            ) as progress:
-                worker.start()
-                while worker.is_alive():
-                    message = (
-                        _("Cancelling alignment...")
-                        if cancelled.is_set()
-                        else _("Calculating rigid alignment...")
-                    )
-                    keep_going = progress.Pulse(message)[0]
-                    if not keep_going:
-                        cancelled.set()
-                    worker.join(0.05)
-            if cancelled.is_set():
-                return
-            result = outcome.get()
-            if isinstance(result, Exception):
-                raise result
-            matrix, fixed, aligned, spacing = result
-            if key != self._alignment_inputs()[3]:
-                raise ValueError(
-                    _("The project or reference MRI changed. Calculate alignment again.")
-                )
-            with AlignmentPreviewDialog(self, fixed, aligned, spacing) as preview:
-                if preview.ShowModal() != wx.ID_OK:
-                    return
-            self._automatic_alignment = (key, matrix)
-            self.alignment_status.SetLabel(_("Alignment reviewed and ready to import."))
-        except Exception as error:
-            with dlg.ErrorMessageBox(self, _("Error aligning MRI"), str(error)) as dialog:
-                dialog.ShowModal()
 
     def GetValue(self):
         if not self.pending_files:
@@ -904,25 +771,7 @@ class ImportSourceDialog(wx.Dialog):
                 picker.SetFocus()
                 raise ValueError(_("Select an existing file for:") + " " + self.file_labels[key])
             config[key] = str(path.resolve())
-        mode = self.alignment_mode.GetSelection()
-        if mode == 0:
-            if self._automatic_alignment is None:
-                self.advanced.Expand()
-                self._resize_dialog()
-                raise ValueError(
-                    _("Calculate and review the automatic alignment before importing.")
-                )
-            key, matrix = self._automatic_alignment
-            config["mri"] = str(self._reference_mri)
-            if key != self._alignment_inputs()[3]:
-                self._automatic_alignment = None
-                self.alignment_status.SetLabel(
-                    _("Calculate alignment again: the input images changed.")
-                )
-                raise ValueError(
-                    _("The project or reference MRI changed. Calculate alignment again.")
-                )
-        elif mode == 1:
+        if self.alignment_mode.GetSelection() == 0:
             matrix = np.eye(4)
         else:
             path = Path(self.registration.GetPath()).expanduser()
@@ -1011,102 +860,3 @@ class ImportSourceDialog(wx.Dialog):
                 # A cached FieldTrip mesh must still match the new source positions.
                 config.pop("fieldtrip_surface", None)
                 reused_surface = None
-
-
-class AlignmentPreviewDialog(wx.Dialog):
-    """Preview the reference MRI against the project before accepting registration.
-
-    Overlay orthogonal slices of the fixed and aligned volumes so the user can
-    inspect the calculated transform before it is used for source geometry.
-    """
-
-    def __init__(self, parent, fixed, aligned, spacing):
-        super().__init__(
-            parent,
-            title=_("Review MRI alignment"),
-            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
-        )
-        self.spacing = spacing
-        self.images = (fixed, aligned)
-        self.limits = []
-        for image in self.images:
-            low, high = np.percentile(image[::4, ::4, ::4], [2, 98])
-            if low == high:
-                low, high = float(image.min()), float(image.max())
-            self.limits.append((low, high))
-        main_sizer = wx.BoxSizer(wx.VERTICAL)
-        description = wx.StaticText(
-            self,
-            label=_(
-                "Project: red. Aligned MRI: cyan. Review the anatomy in all three views before using this alignment."
-            ),
-        )
-        description.Wrap(760)
-        main_sizer.Add(description, 0, wx.ALL, 10)
-        views = wx.BoxSizer(wx.HORIZONTAL)
-        self.bitmaps = []
-        self.sliders = []
-        for axis, title in enumerate((_("Axial"), _("Coronal"), _("Sagittal"))):
-            column = wx.BoxSizer(wx.VERTICAL)
-            column.Add(wx.StaticText(self, label=title), 0, wx.ALIGN_CENTER | wx.BOTTOM, 4)
-            bitmap = wx.StaticBitmap(self, size=(240, 240))
-            bitmap.SetMinSize((240, 240))
-            bitmap.SetBackgroundColour(wx.BLACK)
-            self.bitmaps.append(bitmap)
-            column.Add(bitmap, 1, wx.ALIGN_CENTER)
-            maximum = fixed.shape[axis] - 1
-            slider = wx.Slider(
-                self,
-                value=maximum // 2,
-                minValue=0,
-                maxValue=maximum,
-                style=wx.SL_HORIZONTAL | wx.SL_VALUE_LABEL,
-            )
-            slider.Bind(wx.EVT_SLIDER, self.OnSlice)
-            self.sliders.append(slider)
-            column.Add(slider, 0, wx.EXPAND | wx.TOP, 5)
-            views.Add(column, 1, wx.EXPAND | wx.ALL, 8)
-        main_sizer.Add(views, 1, wx.EXPAND)
-        main_sizer.Add(wx.StaticText(self, label=_("Overlay (%)")), 0, wx.LEFT | wx.RIGHT, 10)
-        self.opacity = wx.Slider(
-            self, value=100, minValue=0, maxValue=100, style=wx.SL_HORIZONTAL | wx.SL_VALUE_LABEL
-        )
-        self.opacity.Bind(wx.EVT_SLIDER, self.OnSlice)
-        main_sizer.Add(self.opacity, 0, wx.EXPAND | wx.ALL, 10)
-        buttons = self.CreateSeparatedButtonSizer(wx.OK | wx.CANCEL)
-        self.FindWindow(wx.ID_OK).SetLabel(_("Use alignment"))
-        main_sizer.Add(buttons, 0, wx.EXPAND | wx.ALL, 10)
-        self.SetSizerAndFit(main_sizer)
-        self.SetMinSize(self.GetSize())
-        self.CenterOnParent()
-        self.OnSlice(None)
-
-    def OnSlice(self, event):
-        spacing = self.spacing
-        plane_spacings = (
-            (spacing[1], spacing[0]),
-            (spacing[2], spacing[0]),
-            (spacing[2], spacing[1]),
-        )
-        opacity = self.opacity.GetValue() / 100.0
-        for axis, bitmap in enumerate(self.bitmaps):
-            index = self.sliders[axis].GetValue()
-            planes = []
-            for image, (low, high) in zip(self.images, self.limits):
-                plane = np.flipud(np.take(image, index, axis=axis))
-                planes.append(np.clip((plane - low) / (high - low), 0, 1))
-            fixed, moving = planes
-            rgb = np.empty((*fixed.shape, 3), dtype=np.uint8)
-            rgb[..., 0] = fixed * 255
-            rgb[..., 1] = rgb[..., 2] = ((1 - opacity) * fixed + opacity * moving) * 255
-            height, width = fixed.shape
-            sy, sx = plane_spacings[axis]
-            scale = min(240 / (width * sx), 240 / (height * sy))
-            image = wx.Image(width, height, np.ascontiguousarray(rgb).tobytes())
-            image = image.Scale(
-                max(1, round(width * sx * scale)),
-                max(1, round(height * sy * scale)),
-                wx.IMAGE_QUALITY_HIGH,
-            )
-            bitmap.SetBitmap(wx.Bitmap(image))
-        self.Layout()
