@@ -1128,7 +1128,7 @@ def ShowNavigationTrackerWarning(
     """
     Spatial Tracker connection error
     """
-    if lib_mode == "cancelled":
+    if lib_mode in ("cancelled", "coil selection required"):
         return
 
     trck = {
@@ -7536,8 +7536,17 @@ class SetCOMPort(wx.Dialog):
 
         if sys.platform.startswith("win"):
             ports = [comport.device for comport in serial.tools.list_ports.comports()]
+        elif sys.platform.startswith("linux"):
+            # Linux: list the real serial devices instead of raising; when none
+            # is found, fall back to the historically used force-sensor port
+            # (overridable via the FORCE_SENSOR_PORT environment variable).
+            ports = sorted(comport.device for comport in serial.tools.list_ports.comports())
+            if not ports:
+                ports = [os.getenv("FORCE_SENSOR_PORT", "/dev/ttyUSB0")]
         else:
-            raise OSError("Unsupported platform")
+            raise NotImplementedError(
+                "Serial port listing is only implemented for Windows and Linux"
+            )
         return ports
 
     def _init_gui(self) -> None:
@@ -8105,6 +8114,67 @@ class ProjectLoadProgressDialog:
                 continue_loading, skip = self.dlg.Update(value)
 
             if not continue_loading:
+                self.cancelled = True
+                return False
+
+            return True
+        except Exception:
+            return False
+
+    def WasCancelled(self) -> bool:
+        """Check if user cancelled the operation."""
+        return self.cancelled
+
+    def Close(self) -> None:
+        """Close and destroy the progress dialog."""
+        try:
+            if self.dlg:
+                self.dlg.Destroy()
+                self.dlg = None
+        except Exception:
+            pass
+
+
+class MaskProgressDialog:
+    """Progress dialog for mask import/export operations with cancellation support."""
+
+    def __init__(self, title: str, parent: Optional[wx.Window] = None):
+        if parent is None:
+            parent = wx.GetApp().GetTopWindow()
+
+        self.title = title
+        self.msg = _("Initializing...")
+        self.style = wx.PD_APP_MODAL | wx.PD_CAN_ABORT | wx.PD_ELAPSED_TIME | wx.PD_AUTO_HIDE
+        self.cancelled = False
+
+        self.dlg = wx.ProgressDialog(
+            self.title, self.msg, maximum=100, parent=parent, style=self.style
+        )
+
+        # Force the dialog to paint before operation starts
+        wx.SafeYield()
+
+    def Update(self, value: int, message: str = "") -> bool:
+        """
+        Update progress dialog.
+
+        Args:
+            value: Progress value (0-100)
+            message: Status message to display
+
+        Returns:
+            True if should continue, False if cancelled
+        """
+        if self.cancelled:
+            return False
+
+        try:
+            if message:
+                continue_op, skip = self.dlg.Update(value, message)
+            else:
+                continue_op, skip = self.dlg.Update(value)
+
+            if not continue_op:
                 self.cancelled = True
                 return False
 
