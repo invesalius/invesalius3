@@ -1,5 +1,5 @@
 ﻿import pytest
-import math
+
 from invesalius.utils import frange, next_copy_name
 
 
@@ -56,6 +56,13 @@ class TestNextCopyName:
         existing = ["Surface", "Surface copy", "Surface copy#1", "Surface copy#3"]
         assert next_copy_name("Surface", existing) == "Surface copy#2"
 
+    
+    def test_non_numeric_copy_suffix_ignored(self):
+        """
+        Non-numeric suffixes after 'copy#' should be ignored rather than raising NameError.
+        """
+        existing = ["Skull", "Skull copy#final"]
+        assert next_copy_name("Skull", existing) == "Skull copy"
 
 
 class TestFRange:
