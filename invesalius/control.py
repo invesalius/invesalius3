@@ -447,8 +447,10 @@ class Controller:
                     np.swapaxes(np.fliplr(mask_matrix), 0, 2)
                 ).astype(np.uint8)
 
-                # Label-map enforcement: strict binary encoding (0=background, 255=mask)
-                export_data[export_data > 0] = 255
+                # Label-map enforcement: strict binary encoding (0=background, 255=mask).
+                # The brush marks erased voxels with 1, so only values > 127 are mask
+                # (same rule as Project.export_project_to_nifti).
+                export_data = (export_data > 127).astype(np.uint8) * 255
 
                 # Use identity affine to ensure RAS+ encoding; as_closest_canonical will be a no-op on reimport
                 mask_nifti = nib.Nifti1Image(export_data, np.eye(4))
