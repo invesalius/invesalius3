@@ -979,6 +979,7 @@ class SingleImagePreview(wx.Panel):
             window_level = dicom.image.level
             window_width = dicom.image.window
             colorer = vtkImageMapToWindowLevelColors()
+            colorer.SetEnableSMP(True)
             colorer.SetInputData(vtk_image)
             colorer.SetWindow(float(window_width))
             colorer.SetLevel(float(window_level))
@@ -987,6 +988,7 @@ class SingleImagePreview(wx.Panel):
             image = colorer.GetOutput()
 
         flip = vtkImageFlip()
+        flip.SetEnableSMP(True)
         flip.SetInputData(image)
         flip.SetFilteredAxis(1)
         flip.FlipAboutOriginOn()

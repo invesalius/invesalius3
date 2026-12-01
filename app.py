@@ -714,6 +714,12 @@ def main(connection=None, remote_host=None):
           which InVesalius should communicate. If provided, overrides any value
           passed through the command line using the --remote-host argument.
     """
+    from vtkmodules.vtkCommonCore import vtkSMPTools
+
+    # Sequential SMP makes large slices slower; keep explicit backend choices.
+    if "VTK_SMP_BACKEND_IN_USE" not in os.environ and vtkSMPTools.GetBackend() == "Sequential":
+        vtkSMPTools.SetBackend("STDThread")
+
     init()
 
     args = parse_command_line()

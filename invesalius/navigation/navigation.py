@@ -156,7 +156,7 @@ class UpdateNavigationScene(threading.Thread):
         self._slice_render_interval = max(self.sle, 1.0 / 10.0)
         self._loop_sleep = max(self.sle, 1.0 / 120.0)
         self._last_pose_update = 0.0
-        self._last_dispatch = 0.0
+        self._dispatch_ready_at = 0.0
         self._dispatch_pending = False
         self._last_slice_render = 0.0
 
@@ -179,6 +179,7 @@ class UpdateNavigationScene(threading.Thread):
         trigger_on,
         enorm_data,
     ):
+        started_at = time.monotonic()
         try:
             if (
                 self.view_tracts
@@ -206,8 +207,12 @@ class UpdateNavigationScene(threading.Thread):
             if trigger_on:
                 Publisher.sendMessage("Create marker", marker_type=MarkerType.COIL_POSE)
 
-            if update_pose:
+            # Slice extraction and rendering share a cadence so pose updates do
+            # not queue more slice work than the GUI can display.
+            if slice_render:
                 Publisher.sendMessage("Update slices position", position=coord[:3])
+
+            if update_pose:
                 Publisher.sendMessage("Set cross focal point", position=coord)
                 Publisher.sendMessage(
                     "Update volume viewer pointer",
@@ -261,6 +266,11 @@ class UpdateNavigationScene(threading.Thread):
                 if slice_render:
                     Publisher.sendMessage("Update slice viewer")
         finally:
+            finished_at = time.monotonic()
+            self._dispatch_ready_at = finished_at
+            # Leave time for wx input and paint events when a frame overruns.
+            if finished_at - started_at >= 1.0 / 30.0:
+                self._dispatch_ready_at += 1.0 / 120.0
             self._dispatch_pending = False
 
     def run(self):
@@ -313,44 +323,45 @@ class UpdateNavigationScene(threading.Thread):
             update_pose = now - self._last_pose_update >= self._render_interval
             render = now - self._last_render >= self._render_interval
             slice_render = render and (now - self._last_slice_render >= self._slice_render_interval)
-            enorm_data = None
-            if update_pose and coil_visible and self.navigation.e_field_loaded:
-                try:
-                    enorm_data = self.e_field_norms_queue.get_nowait()
-                except queue.Empty:
-                    pass
-                else:
-                    self.e_field_norms_queue.task_done()
+            if (
+                not self._dispatch_pending
+                and now >= self._dispatch_ready_at
+                and (update_pose or render or tracts_payload is not None or trigger_on)
+            ):
+                enorm_data = None
+                if update_pose and coil_visible and self.navigation.e_field_loaded:
+                    try:
+                        enorm_data = self.e_field_norms_queue.get_nowait()
+                    except queue.Empty:
+                        pass
+                    else:
+                        self.e_field_norms_queue.task_done()
 
-            if update_pose:
-                self._last_pose_update = now
-            if render:
-                self._last_render = now
-            if slice_render:
-                self._last_slice_render = now
-
-            if update_pose or render or tracts_payload is not None or trigger_on:
-                if not self._dispatch_pending and now - self._last_dispatch >= self._loop_sleep:
-                    self._last_dispatch = now
-                    self._dispatch_pending = True
-                    wx.CallAfter(
-                        self._dispatch_updates,
-                        update_pose=update_pose,
-                        render=render,
-                        slice_render=slice_render,
-                        coord=coord,
-                        probe_visible=probe_visible,
-                        head_visible=marker_visibilities[1],
-                        probe_coord=probe_coord,
-                        probe_m_img=probe_m_img,
-                        coil_visible=coil_visible,
-                        main_coil=main_coil,
-                        coords=coords,
-                        m_imgs=m_imgs,
-                        tracts_payload=tracts_payload,
-                        trigger_on=trigger_on,
-                        enorm_data=enorm_data,
-                    )
+                if update_pose:
+                    self._last_pose_update = now
+                if render:
+                    self._last_render = now
+                if slice_render:
+                    self._last_slice_render = now
+                self._dispatch_pending = True
+                wx.CallAfter(
+                    self._dispatch_updates,
+                    update_pose=update_pose,
+                    render=render,
+                    slice_render=slice_render,
+                    coord=coord,
+                    probe_visible=probe_visible,
+                    head_visible=marker_visibilities[1],
+                    probe_coord=probe_coord,
+                    probe_m_img=probe_m_img,
+                    coil_visible=coil_visible,
+                    main_coil=main_coil,
+                    coords=coords,
+                    m_imgs=m_imgs,
+                    tracts_payload=tracts_payload,
+                    trigger_on=trigger_on,
+                    enorm_data=enorm_data,
+                )
 
             self.coord_queue.task_done()
 

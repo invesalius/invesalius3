@@ -234,6 +234,7 @@ class CursorBase:
 
         # map the input image through a lookup table
         img_colours_mask = vtkImageMapToColors()
+        img_colours_mask.SetEnableSMP(True)
         img_colours_mask.SetLookupTable(lut_mask)
         img_colours_mask.SetOutputFormatToRGBA()
         img_colours_mask.SetInputData(imagedata)
