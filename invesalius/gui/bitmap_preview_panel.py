@@ -667,6 +667,7 @@ class SingleImagePreview(wx.Panel):
         image = converters.to_vtk(n_array, spacing=(1, 1, 1), slice_number=1, orientation="AXIAL")
 
         colorer = vtkImageMapToWindowLevelColors()
+        colorer.SetEnableSMP(True)
         colorer.SetInputData(image)
         colorer.Update()
 
@@ -713,6 +714,7 @@ class SingleImagePreview(wx.Panel):
         window_width = n_array.max()
 
         colorer = vtkImageMapToWindowLevelColors()
+        colorer.SetEnableSMP(True)
         colorer.SetInputData(image)
         colorer.SetWindow(float(window_width))
         colorer.SetLevel(float(window_level))

@@ -19,6 +19,7 @@
 import os
 import tempfile
 import threading
+import weakref
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
@@ -104,6 +105,7 @@ class Slice(metaclass=utils.Singleton):
         self.blend_filter = None
         self.histogram: np.ndarray | None = None
         self._matrix: np.ndarray | None = None
+        self._colour_range: tuple[weakref.ReferenceType[np.ndarray], np.ndarray] | None = None
         self._affine: np.ndarray = np.identity(4)
         self._n_tracts: int = 0
         self._tracker = None
@@ -188,6 +190,7 @@ class Slice(metaclass=utils.Singleton):
             self._matrix = value
 
         i, e = value.min(), value.max()
+        self._colour_range = weakref.ref(value), np.array((i, e))
         r = int(e) - int(i)
         self.histogram = np.histogram(value, r, (i, e))[0]
         self.center = [(s * d / 2.0) for (d, s) in zip(value.shape[::-1], self.spacing)]
@@ -1677,7 +1680,6 @@ class Slice(metaclass=utils.Singleton):
             colorer.SetInputData(image)
             colorer.SetLookupTable(lut)
             colorer.SetOutputFormatToRGB()
-            colorer.Update()
         elif self.from_ == WIDGET:
             lut = vtkColorTransferFunction()
 
@@ -1691,15 +1693,16 @@ class Slice(metaclass=utils.Singleton):
             colorer.SetLookupTable(lut)
             colorer.SetInputData(image)
             colorer.SetOutputFormatToRGB()
-            colorer.Update()
         else:
             colorer = vtkImageMapToWindowLevelColors()
             colorer.SetInputData(image)
             colorer.SetWindow(self.window_width)
             colorer.SetLevel(self.window_level)
             colorer.SetOutputFormatToRGB()
-            colorer.Update()
 
+        # Use the SMP backend to avoid starting a new set of threads for every slice.
+        colorer.SetEnableSMP(True)
+        colorer.Update()
         return colorer.GetOutput()
 
     def _update_wwwl_widget_nodes(self, ww, wl):
@@ -1781,8 +1784,11 @@ class Slice(metaclass=utils.Singleton):
             return imagedata
         else:
             # map scalar values into colors
+            matrix = self.matrix
+            if self._colour_range is None or self._colour_range[0]() is not matrix:
+                self._colour_range = weakref.ref(matrix), np.array((matrix.min(), matrix.max()))
             _min, _max = iu.get_LUT_value_255(
-                np.array((self.matrix.min(), self.matrix.max())),
+                self._colour_range[1],
                 self.window_width,
                 self.window_level,
             )
@@ -1795,6 +1801,7 @@ class Slice(metaclass=utils.Singleton):
 
             # map the input image through a lookup table
             img_colours_bg = vtkImageMapToColors()
+            img_colours_bg.SetEnableSMP(True)
             img_colours_bg.SetOutputFormatToRGB()
             img_colours_bg.SetLookupTable(lut_bg)
             img_colours_bg.SetInputData(imagedata)
@@ -1826,6 +1833,7 @@ class Slice(metaclass=utils.Singleton):
 
         # map the input image through a lookup table
         img_colours_mask = vtkImageMapToColors()
+        img_colours_mask.SetEnableSMP(True)
         img_colours_mask.SetLookupTable(lut_mask)
         img_colours_mask.SetOutputFormatToRGBA()
         img_colours_mask.SetInputData(imagedata)
@@ -1858,6 +1866,7 @@ class Slice(metaclass=utils.Singleton):
 
         # map the input image through a lookup table
         img_colours_mask = vtkImageMapToColors()
+        img_colours_mask.SetEnableSMP(True)
         img_colours_mask.SetLookupTable(lut_mask)
         img_colours_mask.SetOutputFormatToRGBA()
         img_colours_mask.SetInputData(imagedata)
@@ -1871,6 +1880,7 @@ class Slice(metaclass=utils.Singleton):
         blend image with the mask.
         """
         blend_imagedata = vtkImageBlend()
+        blend_imagedata.SetEnableSMP(True)
         blend_imagedata.SetBlendModeToNormal()
         # blend_imagedata.SetOpacity(0, 1.0)
         blend_imagedata.SetOpacity(1, 0.8)
@@ -1985,6 +1995,7 @@ class Slice(metaclass=utils.Singleton):
         T1 = transformations.translation_matrix((cz, cy, cx))
         M = transformations.concatenate_matrices(T1, R.T, T0)
 
+        self._colour_range = None
         transforms.apply_view_matrix_transform(
             mcopy,
             self.spacing,
