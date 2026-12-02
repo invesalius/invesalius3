@@ -195,14 +195,15 @@ class UpdateNavigationScene(threading.Thread):
             if tracts_payload is not None:
                 bundle, affine_vtk, coord_offset, coord_offset_w = tracts_payload
                 Publisher.sendMessage("Remove tracts", coil_name=main_coil)
-                Publisher.sendMessage(
-                    "Update tracts",
-                    coil_name=main_coil,
-                    root=bundle,
-                    affine_vtk=affine_vtk,
-                    coord_offset=coord_offset,
-                    coord_offset_w=coord_offset_w,
-                )
+                if bundle is not None:
+                    Publisher.sendMessage(
+                        "Update tracts",
+                        coil_name=main_coil,
+                        root=bundle,
+                        affine_vtk=affine_vtk,
+                        coord_offset=coord_offset,
+                        coord_offset_w=coord_offset_w,
+                    )
 
             if trigger_on:
                 Publisher.sendMessage("Create marker", marker_type=MarkerType.COIL_POSE)
