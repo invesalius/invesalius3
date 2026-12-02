@@ -91,6 +91,7 @@ CONFIG_INIT = {
     "server_port": 11120,
     'nodes': [],
     'selected_node': {},
+    'selected_nodes': [],
     'store_path': str(inv_paths.USER_DICOM_DIR),
     'server_ip': "",
     'download_method': "CMOVE"
@@ -404,6 +405,7 @@ class Session(metaclass=Singleton):
         server_port = config.get('session','server_port')
         nodes = config.get('session','nodes')
         selected_node = config.get('session','selected_node')
+        selected_nodes = config.get('session', 'selected_nodes')
         store_path = config.get('session','store_path')
         server_ip = config.get('session','server_ip')
         download_method = config.get('session', 'download_method')
@@ -431,6 +433,7 @@ class Session(metaclass=Singleton):
         self.SetConfig('server_port', server_port)
         self.SetConfig('nodes', nodes)
         self.SetConfig('selected_node', selected_node)
+        self.SetConfig('selected_nodes', selected_nodes)
         self.SetConfig('store_path', store_path)
         self.SetConfig('server_ip', server_ip)
         self.SetConfig('download_method', download_method)

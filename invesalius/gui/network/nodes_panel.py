@@ -1,3 +1,4 @@
+import logging as logger
 import sys
 
 import wx
@@ -21,6 +22,14 @@ class NodesPanel(wx.Panel):
         self.__selected_index = None
         self.__selected_node = None
         self.__progress_dialog = None
+
+        #   for MULTI-NODE-QUERIES
+        self.__selected_indices = []
+        self.__selected_nodes = []
+
+        self.patients = {}
+        self.__search_count = 0
+        self.__search_completed = 0
 
         self.__session = ses.Session()
 
@@ -73,17 +82,13 @@ class NodesPanel(wx.Panel):
 
     def _on_button_find(self, evt):
         """Find button event."""
-
-        if self.__selected_node is None:
+        if not self.__selected_nodes:
             wx.MessageBox(_("Please, select a node."), _("Error"), wx.OK | wx.ICON_ERROR)
             return
 
-        dn = dcm_net.DicomNet(
-            self.__selected_node["ipaddress"],
-            int(self.__selected_node["port"]),
-            self.__selected_node["aetitle"],
-        )
-        dn.SetSearchWord(self.__find_input.GetValue())
+        self.patients = {}
+        self.__search_count = len(self.__selected_nodes)
+        self.__search_completed = 0
 
         self.__progress_dialog = wx.ProgressDialog(
             "Searching",
@@ -95,7 +100,15 @@ class NodesPanel(wx.Panel):
 
         self.__btn_find.Disable()
         self._pulse_progress(0)
-        dn.RunCFind(self._on_search_done)
+
+        for idx, selected_node in enumerate(self.__selected_nodes):
+            dn = dcm_net.DicomNet(
+                selected_node["ipaddress"],
+                int(selected_node["port"]),
+                selected_node["aetitle"],
+            )
+            dn.SetSearchWord(self.__find_input.GetValue())
+            dn.RunCFind(idx, self._on_search_done)
 
     def _pulse_progress(self, search_progress):
         if not self.__progress_dialog:
@@ -107,27 +120,31 @@ class NodesPanel(wx.Panel):
         )
         wx.CallLater(100, self._pulse_progress, search_progress)
 
-    def _on_search_done(self, patients, error):
-        self.__btn_find.Enable()
-
-        if self.__progress_dialog:
-            self.__progress_dialog.Destroy()
-
+    def _on_search_done(self, patients, error, idx):
+        """Handle results from one node."""
         if error:
-            wx.MessageDialog(
-                self, (f"Error: {error}"), "Info", wx.OK | wx.ICON_INFORMATION
-            ).ShowModal()
-            return
+            logger.error(f"Search failed on {self.__selected_nodes[idx]['aetitle']}: {error}")
+        elif patients:
+            curr_ae = self.__selected_nodes[idx]["aetitle"]
+            self.patients[curr_ae] = patients
 
-        if patients:
-            wx.MessageDialog(
-                self, (f"Found {len(patients)} patients"), "Info", wx.OK | wx.ICON_INFORMATION
-            ).ShowModal()
-            Publisher.sendMessage("Populate tree", patients=patients)
-        else:
-            wx.MessageDialog(
-                self, "No patients found", "Info", wx.OK | wx.ICON_INFORMATION
-            ).ShowModal()
+        self.__search_completed += 1
+
+        if self.__search_completed >= self.__search_count:
+            self.__btn_find.Enable()
+            if self.__progress_dialog:
+                self.__progress_dialog.Destroy()
+                self.__progress_dialog = None
+
+            if self.patients:
+                wx.MessageBox(
+                    f"Found {len(self.patients)} patients across {self.__search_count} nodes",
+                    "Info",
+                    wx.OK | wx.ICON_INFORMATION,
+                )
+                Publisher.sendMessage("Populate tree", patients=self.patients)
+            else:
+                wx.MessageBox("No patients found", "Info", wx.OK | wx.ICON_INFORMATION)
 
     def _add_node(self, node):
         """Add a node to the nodes list."""
@@ -163,6 +180,23 @@ class NodesPanel(wx.Panel):
 
         if self.__selected_index is not None:
             self.__list_ctrl.CheckItem(self.__selected_index, True)
+
+        # MULTI-NODE-QUERIES: load variables
+        self.__selected_nodes = (
+            self.__session.GetConfig("selected_nodes")
+            if self.__session.GetConfig("selected_nodes")
+            else []
+        )
+
+        self.__selected_indices = (
+            [self.__nodes.index(selected_node) for selected_node in self.__selected_nodes]
+            if self.__selected_nodes
+            else []
+        )
+
+        if self.__selected_indices:
+            for selected_index in self.__selected_indices:
+                self.__list_ctrl.CheckItem(selected_index, True)
 
     def _create_find_box_sizer(self):
         """Create the find box sizer."""
@@ -234,36 +268,39 @@ class NodesPanel(wx.Panel):
     def _on_button_check(self, evt):
         """check status button handler"""
 
-        if self.__selected_node is None:
-            wx.MessageBox(_("Please select a node"), _("Error"), wx.OK | wx.ICON_ERROR)
-            return
+        for selected_node in self.__selected_nodes:
+            if selected_node is None:
+                wx.MessageBox(_("Please select a node"), _("Error"), wx.OK | wx.ICON_ERROR)
+                return
 
-        dn = dcm_net.DicomNet(
-            self.__selected_node["ipaddress"],
-            int(self.__selected_node["port"]),
-            self.__selected_node["aetitle"],
-        )
+            dn = dcm_net.DicomNet(
+                selected_node["ipaddress"],
+                int(selected_node["port"]),
+                selected_node["aetitle"],
+            )
 
-        self.__list_ctrl.SetItem(self.__selected_index, 5, "Checking ...")
-        self.__check_button.Disable()
+            selected_index = self.__nodes.index(selected_node)
 
-        dn.RunCEcho(self._on_check_done)
+            self.__list_ctrl.SetItem(selected_index, 5, "Checking ...")
+            self.__check_button.Disable()
 
-    def _on_check_done(self, check, error):
+            dn.RunCEcho(selected_index, self._on_check_done)
+
+    def _on_check_done(self, check, error, selected_index):
         dialog = wx.Dialog(self, title="Node Status")
 
         if error:
             message = "An error occurred while checking the node."
             title = "Error"
-            self.__list_ctrl.SetItem(self.__selected_index, 5, "Error")
+            self.__list_ctrl.SetItem(selected_index, 5, "Error")
         elif check:
             message = "The node is working correctly!"
             title = "Success"
-            self.__list_ctrl.SetItem(self.__selected_index, 5, "Working")
+            self.__list_ctrl.SetItem(selected_index, 5, "Working")
         else:
             message = "The node is not responding."
             title = "Info"
-            self.__list_ctrl.SetItem(self.__selected_index, 5, "No Response")
+            self.__list_ctrl.SetItem(selected_index, 5, "No Response")
 
         dialog = wx.MessageDialog(self, message, title, wx.OK | wx.ICON_INFORMATION)
         dialog.ShowModal()
@@ -279,20 +316,34 @@ class NodesPanel(wx.Panel):
         self.__selected_index = None
         self.__selected_node = None
 
+        # MULTI-NODE-QUERIES
+        idx = evt.GetIndex()
+
+        # Remove the specific index and node if they exist in the lists
+        if idx in self.__selected_indices:
+            self.__selected_indices.remove(idx)
+
+        node = self.__nodes[idx]
+        if node in self.__selected_nodes:
+            self.__selected_nodes.remove(node)
+
+        self.__session.SetConfig("selected_nodes", self.__selected_nodes)
+
     def _on_item_selected(self, evt):
         """checked item handler"""
 
         idx = evt.GetIndex()
-        count_items = self.__list_ctrl.GetItemCount()
-        for index in range(count_items):
-            is_checked = self.__list_ctrl.IsItemChecked(index)
-            if index != idx and is_checked:
-                self.__list_ctrl.CheckItem(index, False)
 
         self.__session.SetConfig("selected_node", self.__nodes[idx])
 
         self.__selected_index = idx
         self.__selected_node = self.__nodes[idx]
+
+        # MULTI-NODE-QUERIES
+        self.__selected_indices.append(idx)
+        self.__selected_nodes.append(self.__nodes[idx])
+
+        self.__session.SetConfig("selected_nodes", self.__selected_nodes)
 
     def _create_form_dialog(self, add_new_dialog):
         """Create the form sizer."""
