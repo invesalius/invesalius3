@@ -170,7 +170,7 @@ class TaskPanel(wx.Panel):
     def OnCloseProject(self):
         self._import_settings.clear()
 
-    def OnSourceChanged(self, mode):
+    def OnSourceChanged(self, mode=None):
         self._mode = mode
         self._sync_display_controls()
 
@@ -562,7 +562,7 @@ class ImportSourceDialog(wx.Dialog):
         )
         self.reconstruction_list.SetToolTip(tooltip)
 
-    def OnReconstructionsChanged(self, mode):
+    def OnReconstructionsChanged(self, mode=None):
         self._mode = mode
         self._sync_reconstructions()
 
