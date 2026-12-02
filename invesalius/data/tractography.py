@@ -343,7 +343,11 @@ class ComputeTractsThread(threading.Thread):
                         # compute tracts blocks and add to bungle until reaches the maximum number of tracts
                         branch = compute_tracts(trk_list, n_tract=0, alpha=255)
                         if bundle:
-                            bundle.SetBlock(n_branches, branch)
+                            # The GUI may still be rendering the previously published bundle.
+                            updated_bundle = vtkMultiBlockDataSet()
+                            updated_bundle.ShallowCopy(bundle)
+                            updated_bundle.SetBlock(n_branches, branch)
+                            bundle = updated_bundle
                             n_tracts += branch.GetNumberOfBlocks()
                             n_branches += 1
 
@@ -592,7 +596,11 @@ class ComputeTractsACTThread(threading.Thread):
                         branch = compute_tracts(trk_list, n_tract=0, alpha=alpha)
                         n_tracts += branch.GetNumberOfBlocks()
                         # add branch to the bundle
-                        bundle.SetBlock(n_branches, branch)
+                        # The GUI may still be rendering the previously published bundle.
+                        updated_bundle = vtkMultiBlockDataSet()
+                        updated_bundle.ShallowCopy(bundle)
+                        updated_bundle.SetBlock(n_branches, branch)
+                        bundle = updated_bundle
                         n_branches += 1
 
                 # keep adding to the number of loops even if the tracts were not find
