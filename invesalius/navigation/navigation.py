@@ -299,8 +299,10 @@ class UpdateNavigationScene(threading.Thread):
             probe_m_img = m_imgs.pop("probe")
 
             # use of CallAfter is mandatory otherwise crashes the wx interface
+            now = time.monotonic()
+            dispatch_ready = not self._dispatch_pending and now >= self._dispatch_ready_at
             tracts_payload = None
-            if self.view_tracts:
+            if self.view_tracts and dispatch_ready:
                 try:
                     bundle, affine_vtk, coord_offset, coord_offset_w = (
                         self.tracts_queue.get_nowait()
@@ -320,14 +322,11 @@ class UpdateNavigationScene(threading.Thread):
                 else:
                     self.serial_port_queue.task_done()
 
-            now = time.monotonic()
             update_pose = now - self._last_pose_update >= self._render_interval
             render = now - self._last_render >= self._render_interval
             slice_render = render and (now - self._last_slice_render >= self._slice_render_interval)
-            if (
-                not self._dispatch_pending
-                and now >= self._dispatch_ready_at
-                and (update_pose or render or tracts_payload is not None or trigger_on)
+            if dispatch_ready and (
+                update_pose or render or tracts_payload is not None or trigger_on
             ):
                 enorm_data = None
                 if update_pose and coil_visible and self.navigation.e_field_loaded:

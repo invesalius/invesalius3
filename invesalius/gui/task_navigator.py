@@ -3261,6 +3261,7 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
         Publisher.subscribe(self.OnCreateMarker, "Create marker")
         Publisher.subscribe(self.UpdateNavigationStatus, "Navigation status")
         Publisher.subscribe(self.UpdateSeedCoordinates, "Update tracts")
+        Publisher.subscribe(self.UpdateSeedCoordinates, "Remove tracts")
         Publisher.subscribe(self.OnChangeCurrentSession, "Current session changed")
         Publisher.subscribe(self.UpdateMarker, "Update marker")
         Publisher.subscribe(self.UpdateMarkerOrientation, "Open marker orientation dialog")

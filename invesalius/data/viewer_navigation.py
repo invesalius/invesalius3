@@ -913,6 +913,7 @@ class NavigationView:
         scene.ren.AddActor(scene.actor_tracts)
         if scene.mark_actor:
             scene.mark_actor.SetPosition(coord_offset)
+            scene.mark_actor.SetVisibility(True)
         self.Refresh()
 
     def OnRemoveTracts(self, coil_name=None):
@@ -924,6 +925,8 @@ class NavigationView:
                 scene.ren.RemoveActor(scene.actor_tracts)
                 scene.actor_tracts = None
                 self.Refresh()
+            if scene.mark_actor:
+                scene.mark_actor.SetVisibility(False)
             scene.tracts_status = False
 
     def SetVolumetricCamera(self, enabled, scene=None):
