@@ -1,3 +1,4 @@
+import logging as logger
 import sys
 
 import wx
@@ -25,6 +26,10 @@ class NodesPanel(wx.Panel):
         #   for MULTI-NODE-QUERIES
         self.__selected_indices = []
         self.__selected_nodes = []
+
+        self.patients = {}
+        self.__search_count = 0
+        self.__search_completed = 0
 
         self.__session = ses.Session()
 
@@ -77,17 +82,13 @@ class NodesPanel(wx.Panel):
 
     def _on_button_find(self, evt):
         """Find button event."""
-
-        if self.__selected_node is None:
+        if not self.__selected_nodes:
             wx.MessageBox(_("Please, select a node."), _("Error"), wx.OK | wx.ICON_ERROR)
             return
 
-        dn = dcm_net.DicomNet(
-            self.__selected_node["ipaddress"],
-            int(self.__selected_node["port"]),
-            self.__selected_node["aetitle"],
-        )
-        dn.SetSearchWord(self.__find_input.GetValue())
+        self.patients = {}
+        self.__search_count = len(self.__selected_nodes)
+        self.__search_completed = 0
 
         self.__progress_dialog = wx.ProgressDialog(
             "Searching",
@@ -99,7 +100,15 @@ class NodesPanel(wx.Panel):
 
         self.__btn_find.Disable()
         self._pulse_progress(0)
-        dn.RunCFind(self._on_search_done)
+
+        for idx, selected_node in enumerate(self.__selected_nodes):
+            dn = dcm_net.DicomNet(
+                selected_node["ipaddress"],
+                int(selected_node["port"]),
+                selected_node["aetitle"],
+            )
+            dn.SetSearchWord(self.__find_input.GetValue())
+            dn.RunCFind(idx, self._on_search_done)
 
     def _pulse_progress(self, search_progress):
         if not self.__progress_dialog:
@@ -111,27 +120,31 @@ class NodesPanel(wx.Panel):
         )
         wx.CallLater(100, self._pulse_progress, search_progress)
 
-    def _on_search_done(self, patients, error):
-        self.__btn_find.Enable()
-
-        if self.__progress_dialog:
-            self.__progress_dialog.Destroy()
-
+    def _on_search_done(self, patients, error, idx):
+        """Handle results from one node."""
         if error:
-            wx.MessageDialog(
-                self, (f"Error: {error}"), "Info", wx.OK | wx.ICON_INFORMATION
-            ).ShowModal()
-            return
+            logger.error(f"Search failed on {self.__selected_nodes[idx]['aetitle']}: {error}")
+        elif patients:
+            curr_ae = self.__selected_nodes[idx]["aetitle"]
+            self.patients[curr_ae] = patients
 
-        if patients:
-            wx.MessageDialog(
-                self, (f"Found {len(patients)} patients"), "Info", wx.OK | wx.ICON_INFORMATION
-            ).ShowModal()
-            Publisher.sendMessage("Populate tree", patients=patients)
-        else:
-            wx.MessageDialog(
-                self, "No patients found", "Info", wx.OK | wx.ICON_INFORMATION
-            ).ShowModal()
+        self.__search_completed += 1
+
+        if self.__search_completed >= self.__search_count:
+            self.__btn_find.Enable()
+            if self.__progress_dialog:
+                self.__progress_dialog.Destroy()
+                self.__progress_dialog = None
+
+            if self.patients:
+                wx.MessageBox(
+                    f"Found {len(self.patients)} patients across {self.__search_count} nodes",
+                    "Info",
+                    wx.OK | wx.ICON_INFORMATION,
+                )
+                Publisher.sendMessage("Populate tree", patients=self.patients)
+            else:
+                wx.MessageBox("No patients found", "Info", wx.OK | wx.ICON_INFORMATION)
 
     def _add_node(self, node):
         """Add a node to the nodes list."""
