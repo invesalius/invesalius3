@@ -57,25 +57,30 @@ def prepare_seed_coordinates(seed_coordinates):
 class _TractographyStability:
     def __init__(self):
         self.pose = None
+        self.coil_pose = None
         self.since = 0.0
 
-    def update(self, pose):
+    def update(self, pose, coil_pose):
         now = time.monotonic()
-        if not np.all(np.isfinite(pose)):
+        if not np.all(np.isfinite(pose)) or not np.all(np.isfinite(coil_pose)):
             self.pose = None
             return False
 
         moved = self.pose is None
         if self.pose is not None:
             distance = np.linalg.norm(pose[:3, 3] - self.pose[:3, 3])
-            rotation = self.pose[:3, :3].T @ pose[:3, :3]
+            coil_distance = np.linalg.norm(coil_pose[:3, 3] - self.coil_pose[:3, 3])
+            rotation = self.coil_pose[:3, :3].T @ coil_pose[:3, :3]
             angle = np.degrees(np.arccos(np.clip((np.trace(rotation) - 1) / 2, -1, 1)))
             moved = (
-                distance >= const.TRACT_STABILITY_DISTANCE or angle >= const.TRACT_STABILITY_ANGLE
+                distance >= const.TRACT_STABILITY_DISTANCE
+                or coil_distance >= const.TRACT_STABILITY_DISTANCE
+                or angle >= const.TRACT_STABILITY_ANGLE
             )
         if moved:
             # Keep a fixed reference so slow movement cannot accumulate indefinitely.
             self.pose = pose.copy()
+            self.coil_pose = coil_pose.copy()
             self.since = now
         return now - self.since >= const.TRACT_STABILITY_TIME
 
@@ -283,7 +288,7 @@ class ComputeTractsThread(threading.Thread):
 
         :param inp: List of inputs: trekker instance, affine numpy array, seed_offset, seed_radius, n_threads
         :type inp: list
-        :param queues: Queue list with coord_tracts_queue (Queue instance that manage co-registered coordinates) and
+        :param queues: Queue list with coord_tracts_queue (seed and coil pose pairs) and
          tracts_queue (Queue instance that manage the tracts to be visualized)
         :type queues: list[queue.Queue, queue.Queue]
         :param event: Threading event to coordinate when tasks as done and allow UI release
@@ -326,8 +331,8 @@ class ComputeTractsThread(threading.Thread):
                 # print("Computing tracts")
                 # get from the queue the coordinates, coregistration transformation matrix, and flipped matrix
                 # print("Here")
-                m_img_flip = self.coord_tracts_queue.get_nowait()
-                if not stability.update(m_img_flip):
+                m_img_flip, coil_pose = self.coord_tracts_queue.get_nowait()
+                if not stability.update(m_img_flip, coil_pose):
                     bundle = None
                     n_branches, n_tracts = 0, 0
                     _publish_tracts(self.tracts_queue, (None, affine_vtk, None, None))
@@ -435,7 +440,7 @@ class ComputeTractsACTThread(threading.Thread):
          seed radius, number of threads in computer, ACT data array, affine vtk matrix,
           image shift for vtk to mri transformation
         :type input_list: list
-        :param queues: Queue list with coord_tracts_queue (Queue instance that manage co-registered coordinates) and
+        :param queues: Queue list with coord_tracts_queue (seed and coil pose pairs) and
          tracts_queue (Queue instance that manage the tracts to be visualized)
         :type queues: list[queue.Queue, queue.Queue]
         :param event: Threading event to coordinate when tasks as done and allow UI release
@@ -484,8 +489,8 @@ class ComputeTractsACTThread(threading.Thread):
         while not self.event.is_set():
             try:
                 # get from the queue the coordinates, coregistration transformation matrix, and flipped matrix
-                m_img_flip = self.coord_tracts_queue.get_nowait()
-                if not stability.update(m_img_flip):
+                m_img_flip, coil_pose = self.coord_tracts_queue.get_nowait()
+                if not stability.update(m_img_flip, coil_pose):
                     bundle = None
                     n_branches, n_tracts, count_loop = 0, 0, 0
                     _publish_tracts(self.tracts_queue, (None, affine_vtk, None, None))
