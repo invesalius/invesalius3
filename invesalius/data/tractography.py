@@ -385,10 +385,10 @@ class ComputeTractsThread(threading.Thread):
 
                 if len(trk_list) > 2:
                     branch = compute_tracts(trk_list, n_tract=0, alpha=255)
-                    # The GUI may still be rendering the previously published bundle.
+                    # Completed branches are immutable and can be shared with the renderer.
                     updated_bundle = vtkMultiBlockDataSet()
-                    if bundle is not None:
-                        updated_bundle.ShallowCopy(bundle)
+                    for block_id in range(n_branches):
+                        updated_bundle.SetBlock(block_id, bundle.GetBlock(block_id))
                     updated_bundle.SetBlock(n_branches, branch)
                     bundle = updated_bundle
                     n_tracts += branch.GetNumberOfBlocks()
@@ -594,10 +594,10 @@ class ComputeTractsACTThread(threading.Thread):
                 if len(trk_list):
                     branch = compute_tracts(trk_list, n_tract=0, alpha=alpha)
                     n_tracts += branch.GetNumberOfBlocks()
-                    # The GUI may still be rendering the previously published bundle.
+                    # Completed branches are immutable and can be shared with the renderer.
                     updated_bundle = vtkMultiBlockDataSet()
-                    if bundle is not None:
-                        updated_bundle.ShallowCopy(bundle)
+                    for block_id in range(n_branches):
+                        updated_bundle.SetBlock(block_id, bundle.GetBlock(block_id))
                     updated_bundle.SetBlock(n_branches, branch)
                     bundle = updated_bundle
                     n_branches += 1
