@@ -304,7 +304,7 @@ class ComputeTractsThread(threading.Thread):
         self.tracts_queue = queues[1]
         # self.visualization_queue = visualization_queue
         self.event = event
-        self.sle = max(sle, 1.0 / 10.0)
+        self.sle = sle
 
     def run(self):
         (
@@ -454,7 +454,7 @@ class ComputeTractsACTThread(threading.Thread):
         self.coord_tracts_queue = queues[0]
         self.tracts_queue = queues[1]
         self.event = event
-        self.sleep_thread = max(sleep_thread, 1.0 / 10.0)
+        self.sleep_thread = sleep_thread
 
     def run(self):
         (
@@ -583,10 +583,7 @@ class ComputeTractsACTThread(threading.Thread):
                 # seed_trk = np.array([[29.12, -13.33, 31.65]])
                 # seed_trk_img = np.array([[117, 127, 161]])
 
-                if bundle is None:
-                    seed_coordinates = prepare_seed_coordinates(seed_trk_r_world_sampled[::2, :])
-                else:
-                    seed_coordinates = prepare_seed_coordinates(seed_trk_r_world_sampled)
+                seed_coordinates = prepare_seed_coordinates(seed_trk_r_world_sampled)
                 if seed_coordinates is None:
                     self.coord_tracts_queue.task_done()
                     time.sleep(self.sleep_thread)
