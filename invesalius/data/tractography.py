@@ -319,7 +319,7 @@ class ComputeTractsThread(threading.Thread):
             img_shift,
         ) = self.inp
         # n_threads = n_tracts_total
-        n_threads = max(1, int(n_threads / 4))
+        n_threads = max(1, n_threads)
         stability = _TractographyStability()
         bundle = None
         n_branches, n_tracts = 0, 0
@@ -383,7 +383,7 @@ class ComputeTractsThread(threading.Thread):
                 # run the trekker, this is the slowest line of code, be careful to just use once!
                 trk_list = trekker.run()
 
-                if len(trk_list) > 2:
+                if len(trk_list):
                     branch = compute_tracts(trk_list, n_tract=0, alpha=255)
                     # Completed branches are immutable and can be shared with the renderer.
                     updated_bundle = vtkMultiBlockDataSet()
