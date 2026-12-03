@@ -561,7 +561,8 @@ class ComputeTractsACTThread(threading.Thread):
                     # same as on the grid offset above, if the coil is too far from the mri volume the array indices
                     # are beyond the mri boundaries
                     # in this case use the grid center instead of the spherical samples
-                    seed_trk_r_inv_sampled = coord_offset_w.copy()
+                    # shortcut: fallback samples only the center, use ACT geometry for spatial sampling.
+                    seed_trk_r_inv_sampled = np.repeat(coord_offset_w, max(1, n_threads), axis=1)
 
                 # convert to the world coordinate system for trekker
                 seed_trk_r_world_sampled = np.linalg.inv(affine) @ seed_trk_r_inv_sampled
