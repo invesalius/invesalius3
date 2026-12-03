@@ -54,6 +54,45 @@ def prepare_seed_coordinates(seed_coordinates):
     return np.ascontiguousarray(seed_coordinates)
 
 
+def prepare_act_seed_filter(image):
+    """Keep ACT label 1 and its world-to-voxel transform for tract seeds."""
+    labels = image.get_fdata()
+    affine = np.asarray(image.affine)
+    if (
+        labels.ndim != 3
+        or not np.isfinite(labels).all()
+        or not np.isin(labels, (-1, 0, 1, 2)).all()
+        or not np.any(labels == 1)
+    ):
+        raise ValueError(
+            "ACT must be a 3D Trekker label image (-1 outside, 0 CSF, 1 white matter, "
+            "2 gray matter), containing white matter."
+        )
+    if (
+        affine.shape != (4, 4)
+        or not np.isfinite(affine).all()
+        or not np.allclose(affine[3], (0, 0, 0, 1))
+        or np.linalg.matrix_rank(affine) != 4
+        or image.header.get_xyzt_units()[0] not in ("unknown", "mm")
+    ):
+        raise ValueError("ACT must have valid world coordinates in millimeters.")
+    return labels == 1, np.linalg.inv(affine)
+
+
+def white_matter_seed_mask(points, white_matter, world_to_voxel):
+    """Look up nearest ACT labels, rejecting positions outside the image."""
+    voxels = points @ world_to_voxel[:3, :3].T + world_to_voxel[:3, 3]
+    inside = (
+        np.isfinite(voxels).all(axis=1)
+        & (voxels >= -0.5).all(axis=1)
+        & (voxels < np.asarray(white_matter.shape) - 0.5).all(axis=1)
+    )
+    indices = np.floor(voxels[inside] + 0.5).astype(np.intp)
+    selected = np.zeros(len(points), dtype=bool)
+    selected[inside] = white_matter[tuple(indices.T)]
+    return selected
+
+
 class _TractographyStability:
     def __init__(self):
         self.pose = None
@@ -435,7 +474,7 @@ class ComputeTractsACTThread(threading.Thread):
         Sleep function in run method is used to avoid blocking GUI and more fluent, real-time navigation
 
         :param input_list: List of inputs: trekker instance, affine numpy array, seed offset, total number of tracts,
-         seed radius, number of threads in computer, ACT data array, affine vtk matrix,
+         seed radius, number of threads in computer, ACT seed filter, affine vtk matrix,
           image shift for vtk to mri transformation
         :type input_list: list
         :param queues: Queue list with coord_tracts_queue (seed and coil pose pairs) and
@@ -467,6 +506,7 @@ class ComputeTractsACTThread(threading.Thread):
             img_shift,
         ) = self.input_list
 
+        inv_affine = np.linalg.inv(affine)
         stability = _TractographyStability()
         n_branches, n_tracts, count_loop = 0, 0, 0
         bundle = None
@@ -513,16 +553,10 @@ class ComputeTractsACTThread(threading.Thread):
                 trekker.minFODamp(n_param * 0.01)
                 # ---
 
-                try:
-                    # The original seed location is replaced by the gray-white matter interface that is closest to
-                    # the coil center
-                    coord_list_w_tr = m_img_flip @ coord_list_w
-                    coord_offset = grid_offset(act_data, coord_list_w_tr, img_shift)
-                except IndexError:
-                    # This error might be caused by the coordinate exceeding the image array dimensions.
-                    # This happens during navigation because the coil location can have coordinates outside the image
-                    # boundaries
-                    # Translate the coordinate along the normal vector of the object/coil
+                # Query ACT in its own voxel geometry, using world coordinates between images.
+                coord_list_w_tr = m_img_flip @ coord_list_w
+                coord_offset = grid_offset(act_data, coord_list_w_tr, inv_affine)
+                if coord_offset is None:
                     coord_offset = m_img_flip[:3, -1] - offset * m_img_flip[:3, 2]
                 # ---
 
@@ -536,35 +570,12 @@ class ComputeTractsACTThread(threading.Thread):
 
                 coord_offset_w = np.hstack((coord_offset, 1.0)).reshape([4, 1])
 
-                try:
-                    # Anatomic constrained seed computation ---
-                    # find only the samples inside the white matter as with the ACT enabled in the Trekker,
-                    # it does not compute any tracts outside the white matter
-                    # convert from inveslaius-vtk to mri space
-                    seed_trk_r_mri = seed_trk_r_inv[:3, :].T.astype(int) + np.array(
-                        [[0, img_shift, 0]], dtype=np.int32
-                    )
-                    labs = act_data[
-                        seed_trk_r_mri[..., 0], seed_trk_r_mri[..., 1], seed_trk_r_mri[..., 2]
-                    ]
-                    # find all samples in the white matter
-                    labs_id = np.where(labs == 1)
-                    # Match the seed batch to the configured native worker budget.
-                    seed_trk_r_inv_sampled = seed_trk_r_inv[:, labs_id[0][:n_threads]]
-
-                except IndexError:
-                    # same as on the grid offset above, if the coil is too far from the mri volume the array indices
-                    # are beyond the mri boundaries
-                    # in this case use the grid center instead of the spherical samples
-                    # shortcut: fallback samples only the center, use ACT geometry for spatial sampling.
-                    seed_trk_r_inv_sampled = np.repeat(coord_offset_w, max(1, n_threads), axis=1)
-
-                # convert to the world coordinate system for trekker
-                seed_trk_r_world_sampled = np.linalg.inv(affine) @ seed_trk_r_inv_sampled
-                seed_trk_r_world_sampled = seed_trk_r_world_sampled.T[:, :3]
+                seed_trk_r_world = (inv_affine @ seed_trk_r_inv)[:3].T
+                white_matter = white_matter_seed_mask(seed_trk_r_world, *act_data)
+                seed_trk_r_world_sampled = seed_trk_r_world[white_matter][:n_threads]
 
                 # convert to the world coordinate system for saving in the marker list
-                coord_offset_w = np.linalg.inv(affine) @ coord_offset_w
+                coord_offset_w = inv_affine @ coord_offset_w
                 coord_offset_w = np.squeeze(coord_offset_w.T[:, :3])
 
                 # DEBUG: uncomment the seed_trk below
@@ -661,38 +672,8 @@ def set_trekker_parameters(trekker, params):
     return trekker, n_threads
 
 
-def grid_offset(data, coord_list_w_tr, img_shift):
-    # convert to int so coordinates can be used as indices in the MRI image space
-    coord_list_w_tr_mri = coord_list_w_tr[:3, :].T.astype(int) + np.array([[0, img_shift, 0]])
-
-    # FIX: IndexError: index 269 is out of bounds for axis 2 with size 256
-    # error occurs when running line "labs = data[coord..."
-    # need to check why there is a coordinate outside the MRI bounds
-
-    # extract the first occurrence of a specific label from the MRI image
-    labs = data[
-        coord_list_w_tr_mri[..., 0], coord_list_w_tr_mri[..., 1], coord_list_w_tr_mri[..., 2]
-    ]
-    lab_first = np.where(labs == 1)
-    if not lab_first:
-        pt_found_inv = None
-    else:
-        pt_found = coord_list_w_tr[:, lab_first[0][0]][:3]
-        # convert coordinate back to invesalius 3D space
-        pt_found_inv = pt_found - np.array([0.0, img_shift, 0.0])
-
-    # lab_first = np.argmax(labs == 1)
-    # if labs[lab_first] == 1:
-    #     pt_found = coord_list_w_tr_mri[lab_first, :]
-    #     # convert coordinate back to invesalius 3D space
-    #     pt_found_inv = pt_found - np.array([0., img_shift, 0.])
-    # else:
-    #     pt_found_inv = None
-
-    # # convert to world coordinate space to use as seed for fiber tracking
-    # pt_found_tr = np.append(pt_found, 1)[np.newaxis, :].T
-    # # default affine in invesalius is actually the affine inverse
-    # pt_found_tr = np.linalg.inv(affine) @ pt_found_tr
-    # pt_found_tr = pt_found_tr[:3, 0, np.newaxis].T
-
-    return pt_found_inv
+def grid_offset(act_filter, coord_list_w_tr, inv_affine):
+    """Return the closest white-matter grid point in InVesalius coordinates."""
+    world = (inv_affine @ coord_list_w_tr)[:3].T
+    selected = np.flatnonzero(white_matter_seed_mask(world, *act_filter))
+    return coord_list_w_tr[:3, selected[0]] if len(selected) else None
