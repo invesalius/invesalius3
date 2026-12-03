@@ -17,14 +17,14 @@
 #    PARTICULAR. Consulte a Licenca Publica Geral GNU para obter mais
 #    detalhes.
 # --------------------------------------------------------------------------
-"""EEG electrode data and montage exports."""
+"""EEG electrodes, montage imports, exports and template matching."""
 
 import csv
 import json
 from dataclasses import asdict, dataclass, field
 from math import isfinite
 from pathlib import Path
-from struct import pack
+from struct import pack, unpack
 from tempfile import TemporaryDirectory
 from time import time_ns
 from uuid import uuid4
@@ -32,6 +32,24 @@ from uuid import uuid4
 import numpy as np
 
 from invesalius.i18n import tr as _
+
+# Electrodes and montage exports
+
+# Each fiducial has half an electrode's weight to stabilize sparse captures.
+_MATCH_FIDUCIAL_WEIGHT = 0.5
+# Huber loss reduces influence beyond the 10 mm low-confidence boundary.
+_MATCH_ROBUST_DISTANCE_MM = 10.0
+# Heuristic bounds allow ~2 to 15 mm of correction at a 100 mm head radius.
+_MATCH_SCALE_LIMITS = (0.02, 0.15)
+# Require roughly a full 10-20 montage before allowing the widest scale interval.
+_MATCH_FULL_CAPTURE_COUNT = 20
+# Two principal RMS spreads of a quarter of LPA-RPA indicate broad coverage.
+_MATCH_SPREAD_FRACTION = 0.25
+# 20 mm permits scale correction plus modest pose changes, while limiting drift.
+_MATCH_MAX_FIDUCIAL_SHIFT_MM = 20.0
+# A 0.01 mm objective change is negligible relative to the 5/10 mm confidence bands.
+_MATCH_CONVERGENCE_MM = 0.01
+_MATCH_MAX_ITERATIONS = 30
 
 
 @dataclass
@@ -44,6 +62,8 @@ class EEGElectrode:
     visible: bool = True
     session_id: int = 1
     electrode_uuid: str = field(default_factory=lambda: str(uuid4()))
+    distance_mm: float | None = None
+    montage_name: str | None = None
 
     def __post_init__(self):
         for values in (self.position, self.orientation, self.colour):
@@ -57,13 +77,202 @@ class EEGElectrode:
             raise ValueError("An electrode needs a nonempty label.")
         if not isinstance(self.electrode_uuid, str) or not self.electrode_uuid:
             raise ValueError("An electrode needs a nonempty UUID.")
+        if self.distance_mm is not None and (
+            not isinstance(self.distance_mm, int | float)
+            or not isfinite(self.distance_mm)
+            or self.distance_mm < 0
+        ):
+            raise ValueError("Matching distances must be finite and nonnegative.")
+        if self.montage_name is not None and (
+            not isinstance(self.montage_name, str) or not self.montage_name.strip()
+        ):
+            raise ValueError("A montage name must be a nonempty string.")
+
+    @property
+    def display_colour(self):
+        if self.distance_mm is None:
+            return self.colour if self.montage_name is None else (0.5, 0.5, 0.5)
+        if self.distance_mm < 5.0:
+            return (0.0, 1.0, 0.0)
+        if self.distance_mm < 10.0:
+            return (1.0, 1.0, 0.0)
+        return (1.0, 0.0, 0.0)
 
     def to_dict(self):
         return asdict(self)
 
 
 class EEGMontage:
-    """Serialize electrode montages and their MRI coordinate metadata."""
+    """Match electrode templates and serialize montages with MRI coordinate metadata."""
+
+    @staticmethod
+    def get_templates() -> dict:
+        from invesalius import inv_paths
+
+        path = inv_paths.INV_TOP_DIR / "navigation" / "eeg_montages.json"
+        catalog = json.loads(path.read_text(encoding="utf-8"))
+        if (
+            not isinstance(catalog, dict)
+            or catalog.get("units") != "m"
+            or not isinstance(catalog.get("montages"), dict)
+            or not catalog["montages"]
+        ):
+            raise ValueError(_("Invalid EEG montage template catalog."))
+        return catalog["montages"]
+
+    @staticmethod
+    def match_template(template, positions, fiducials) -> tuple[list[str], np.ndarray]:
+        """Return unique labels and residuals in capture order, without modifying captures.
+
+        Positions and fiducials are in InVesalius image mm; fiducial order is LPA, RPA, Nasion.
+        Alternate unique assignments and weighted similarity fits. Scale bounds are
+        relative to the initial fiducial fit, never accumulated between iterations.
+        All captures participate; Huber loss limits distant captures' influence.
+        The best robust fit supplies every return value, with unweighted distances in mm.
+        """
+        from scipy.optimize import linear_sum_assignment
+        from scipy.spatial.distance import cdist, pdist
+        from scipy.spatial.transform import Rotation
+
+        from invesalius.data.transformations import affine_matrix_from_points
+
+        positions = np.asarray(positions, dtype=float)
+        fiducials = np.asarray(fiducials, dtype=float)
+        if fiducials.shape != (3, 3) or not np.isfinite(fiducials).all():
+            raise ValueError(_("Register image fiducials (Left Ear, Right Ear, Nasion) first."))
+        if (
+            positions.ndim != 2
+            or positions.shape[1] != 3
+            or len(positions) < 3
+            or not np.isfinite(positions).all()
+        ):
+            raise ValueError(_("Auto labelling requires at least three finite EEG positions."))
+        if (
+            not isinstance(template, dict)
+            or not isinstance(template.get("electrodes"), dict)
+            or not isinstance(template.get("fiducials"), dict)
+        ):
+            raise ValueError(_("Invalid EEG montage template coordinates."))
+        try:
+            labels = list(template["electrodes"])
+            # The bundled templates use meters and anterior +Y; image coordinates use mm and -Y.
+            template_positions = np.asarray(list(template["electrodes"].values()), dtype=float)
+            template_positions = template_positions * (1000, -1000, 1000)
+            template_fiducials = np.asarray(
+                [template["fiducials"][name] for name in ("lpa", "rpa", "nasion")], dtype=float
+            ) * (1000, -1000, 1000)
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(_("Invalid EEG montage template coordinates.")) from error
+        if (
+            template.get("units") != "m"
+            or template_positions.shape != (len(labels), 3)
+            or template_fiducials.shape != (3, 3)
+            or not np.isfinite(template_positions).all()
+            or not np.isfinite(template_fiducials).all()
+            or not labels
+            or any(not isinstance(label, str) or not label.strip() for label in labels)
+        ):
+            raise ValueError(_("Invalid EEG montage template coordinates."))
+        if len(positions) > len(labels):
+            raise ValueError(
+                _("There are more captured electrodes than channels in this template.")
+            )
+        for points in (positions, fiducials, template_fiducials, template_positions):
+            if np.linalg.matrix_rank(points - points.mean(axis=0)) < 2:
+                raise ValueError(_("EEG positions and fiducials must not be collinear."))
+            if pdist(points).min() < 1e-6:
+                raise ValueError(_("Duplicate EEG positions or fiducials cannot be matched."))
+
+        transform = affine_matrix_from_points(
+            template_fiducials.T, fiducials.T, shear=False, scale=True
+        )
+        if not np.isfinite(transform).all():
+            raise ValueError(_("Invalid EEG fiducial alignment."))
+        initial_positions = template_positions @ transform[:3, :3].T + transform[:3, 3]
+        initial_fiducials = template_fiducials @ transform[:3, :3].T + transform[:3, 3]
+        spread = np.linalg.svd(positions - positions.mean(axis=0), compute_uv=False)
+        reference_spread = np.linalg.norm(fiducials[1] - fiducials[0]) * _MATCH_SPREAD_FRACTION
+        # The second principal spread rejects clusters and narrow strips; squaring
+        # coverage keeps many nearby captures from granting full scale freedom.
+        coverage = min(1.0, (spread[1] / np.sqrt(len(positions)) / reference_spread) ** 2)
+        count_support = min(1.0, (len(positions) - 3) / (_MATCH_FULL_CAPTURE_COUNT - 3))
+        min_limit, max_limit = _MATCH_SCALE_LIMITS
+        scale_limit = min_limit + (max_limit - min_limit) * count_support * coverage
+
+        fiducial_weights = np.full(3, _MATCH_FIDUCIAL_WEIGHT)
+        total_weight = len(positions) + fiducial_weights.sum()
+        target = np.vstack((positions, fiducials))
+        current_positions, current_fiducials = initial_positions, initial_fiducials
+        best_error = float("inf")
+        for iteration in range(_MATCH_MAX_ITERATIONS + 1):
+            costs = cdist(positions, current_positions)
+            # Twice the Huber loss: squared up to 10 mm, then linear.
+            robust_costs = np.where(
+                costs <= _MATCH_ROBUST_DISTANCE_MM,
+                costs**2,
+                _MATCH_ROBUST_DISTANCE_MM * (2.0 * costs - _MATCH_ROBUST_DISTANCE_MM),
+            )
+            rows, columns = linear_sum_assignment(robust_costs)
+            assignment = np.empty(len(positions), dtype=int)
+            assignment[rows] = columns
+            distances = costs[np.arange(len(positions)), assignment]
+            fiducial_error = np.sum((current_fiducials - fiducials) ** 2)
+            error = np.sqrt(
+                (
+                    robust_costs[np.arange(len(positions)), assignment].sum()
+                    + _MATCH_FIDUCIAL_WEIGHT * fiducial_error
+                )
+                / total_weight
+            )
+            if not np.isfinite(error) or error >= best_error:
+                break
+            improvement = best_error - error
+            best_error = error
+            best_columns = assignment.copy()
+            best_distances = distances.copy()
+            if improvement < _MATCH_CONVERGENCE_MM or iteration == _MATCH_MAX_ITERATIONS:
+                break
+            # Huber reweighting retains every capture; fiducial anchors stay fixed.
+            weights = np.r_[
+                _MATCH_ROBUST_DISTANCE_MM / np.maximum(distances, _MATCH_ROBUST_DISTANCE_MM),
+                fiducial_weights,
+            ]
+            target_center = np.average(target, axis=0, weights=weights)
+            target_vectors = target - target_center
+            source = np.vstack((initial_positions[assignment], initial_fiducials))
+            source_center = np.average(source, axis=0, weights=weights)
+            source_vectors = source - source_center
+            try:
+                rotation, _residual = Rotation.align_vectors(
+                    target_vectors, source_vectors, weights=weights
+                )
+            except (ValueError, np.linalg.LinAlgError):
+                break
+            rotated_vectors = rotation.apply(source_vectors)
+            scale = np.sum(weights[:, None] * rotated_vectors * target_vectors) / np.sum(
+                weights[:, None] * source_vectors**2
+            )
+            if not np.isfinite(scale) or scale <= 0:
+                break
+            scale = np.clip(scale, 1.0 - scale_limit, 1.0 + scale_limit)
+            candidate_positions = (
+                scale * rotation.apply(initial_positions - source_center) + target_center
+            )
+            candidate_fiducials = (
+                scale * rotation.apply(initial_fiducials - source_center) + target_center
+            )
+            if (
+                not np.isfinite(candidate_positions).all()
+                or not np.isfinite(candidate_fiducials).all()
+                or np.max(np.linalg.norm(candidate_fiducials - initial_fiducials, axis=1))
+                > _MATCH_MAX_FIDUCIAL_SHIFT_MM
+            ):
+                break
+            current_positions, current_fiducials = candidate_positions, candidate_fiducials
+
+        if not np.isfinite(best_error):
+            raise ValueError(_("Could not find a finite EEG template alignment."))
+        return [labels[index] for index in best_columns], best_distances
 
     @staticmethod
     def get_export_paths(
@@ -139,6 +348,378 @@ class EEGMontage:
         return [str(path) for path in paths]
 
     @staticmethod
+    def get_registration_path(filename) -> Path:
+        path = Path(filename)
+        if path.suffix.lower() not in (".tsv", ".hpts", ".sfp", ".elc", ".fif"):
+            raise ValueError(_("Unsupported EEG montage file format."))
+        stem = path.stem
+        if path.suffix.lower() == ".tsv" and stem.endswith("_electrodes"):
+            stem = stem[: -len("_electrodes")]
+        return path.with_name(f"{stem}_registration.json")
+
+    @staticmethod
+    def read_montage(filename, coordinate_system="auto", units=None) -> list[EEGElectrode]:
+        """Read a registered export or convert an external montage to the current MRI."""
+        path = Path(filename)
+        registration_path = EEGMontage.get_registration_path(path)
+        export_format = "BIDS" if path.suffix.lower() == ".tsv" else path.suffix[1:].upper()
+        if not registration_path.is_file():
+            try:
+                return EEGMontage._read_external_montage(
+                    path, export_format, coordinate_system=coordinate_system, units=units
+                )
+            except (KeyError, TypeError, IndexError, csv.Error, np.linalg.LinAlgError) as error:
+                raise ValueError(_("Invalid EEG montage coordinates or metadata.")) from error
+        metadata = json.loads(registration_path.read_text(encoding="utf-8"))
+        current_matrix = EEGMontage._image_to_scanner_ras_matrix()
+        try:
+            source_matrix = np.asarray(metadata["ImageToScannerRAS"]["Matrix"], dtype=float)
+            if source_matrix.shape != (4, 4) or not np.allclose(
+                source_matrix, current_matrix, rtol=1e-6, atol=1e-4
+            ):
+                raise ValueError(_("Open the MRI project used to export this EEG montage."))
+            if metadata["ExportFormat"] != export_format:
+                raise ValueError(_("The EEG montage format does not match its registration file."))
+            if export_format == "FIF":
+                electrodes, _fiducials = EEGMontage._read_fif(path)
+                transforms = [
+                    item
+                    for item in metadata["AdditionalTransformations"]
+                    if item["SourceCoordinateSystem"] == "MNE head"
+                    and item["DestinationCoordinateSystem"] == "MRI Scanner RAS"
+                    and item["SourceCoordinateUnits"] == item["DestinationCoordinateUnits"] == "m"
+                ]
+                if len(transforms) != 1:
+                    raise ValueError(_("The FIF montage requires a head-to-Scanner-RAS transform."))
+                transform = np.asarray(transforms[0]["Matrix"], dtype=float)
+                if EEGMontage._transform_metadata("head", "ras", transform)["Matrix"] is None:
+                    raise ValueError(_("Invalid FIF coordinate transform."))
+                if (
+                    metadata["ExportedCoordinateSystem"] != "MNE head"
+                    or metadata["ExportedCoordinateUnits"] != "m"
+                ):
+                    raise ValueError(_("The FIF montage must use MNE head coordinates in meters."))
+                electrodes = [
+                    (name, (transform @ [*position, 1])[:3] * 1000) for name, position in electrodes
+                ]
+            else:
+                if (
+                    metadata["ExportedCoordinateSystem"] != "MRI Scanner RAS"
+                    or metadata["ExportedCoordinateUnits"] != "mm"
+                ):
+                    raise ValueError(_("The EEG montage must use Scanner RAS coordinates in mm."))
+                electrodes, _fiducials, file_units = EEGMontage._read_text_montage(
+                    path, export_format, registered=True
+                )
+                if file_units not in (None, "mm"):
+                    raise ValueError(_("The registered EEG montage must use millimeters."))
+            details = {item["Name"]: item for item in metadata.get("ElectrodeRegistrations", [])}
+        except (KeyError, TypeError, IndexError, csv.Error) as error:
+            raise ValueError(_("Invalid EEG montage registration metadata.")) from error
+        if not electrodes:
+            raise ValueError(_("There are no EEG electrodes in this montage."))
+        EEGMontage._validate_export_labels(electrodes)
+        world_to_image = np.linalg.inv(current_matrix)
+        return [
+            EEGElectrode(
+                label=name,
+                position=(world_to_image @ [*position, 1])[:3].tolist(),
+                distance_mm=details.get(name, {}).get("DistanceMM"),
+                montage_name=details.get(name, {}).get("MontageName"),
+            )
+            for name, position in electrodes
+        ]
+
+    @staticmethod
+    def _unit_scale(units):
+        if units not in ("m", "cm", "mm"):
+            raise ValueError(_("Specify the EEG coordinate units: m, cm or mm."))
+        return {"m": 1000.0, "cm": 10.0, "mm": 1.0}[units]
+
+    @staticmethod
+    def _read_external_montage(path, export_format, coordinate_system, units):
+        from invesalius.data.bases import ras_to_head_matrix
+
+        file_frame, coordinate_metadata = None, {}
+        if export_format == "FIF":
+            electrodes, fiducials = EEGMontage._read_fif(path)
+            file_units, file_frame = "m", "head"
+        else:
+            electrodes, fiducials, file_units = EEGMontage._read_text_montage(path, export_format)
+        if export_format == "BIDS":
+            # shortcut: resolve matching BIDS sidecars; add inheritance lookup when needed.
+            stem = path.stem.removesuffix("_electrodes")
+            coordsystem_path = path.with_name(f"{stem}_coordsystem.json")
+            if coordsystem_path.is_file():
+                coordinate_metadata = json.loads(coordsystem_path.read_text(encoding="utf-8-sig"))
+                if not isinstance(coordinate_metadata, dict):
+                    raise ValueError(_("Invalid BIDS coordinate system metadata."))
+                file_units = coordinate_metadata.get("EEGCoordinateUnits")
+                if coordinate_metadata.get("EEGCoordinateSystem") == "CapTrak":
+                    file_frame = "head"
+        if file_units is not None and units is not None and file_units != units:
+            raise ValueError(_("The selected units disagree with the EEG montage metadata."))
+        scale = EEGMontage._unit_scale(
+            file_units or units or ("mm" if export_format == "HPTS" else None)
+        )
+        electrodes = [(name, np.asarray(position) * scale) for name, position in electrodes]
+        fiducials = {name: np.asarray(position) * scale for name, position in fiducials.items()}
+        for prefix in ("AnatomicalLandmark", "Fiducials"):
+            landmarks = coordinate_metadata.get(f"{prefix}Coordinates")
+            if not landmarks:
+                continue
+            if not isinstance(landmarks, dict):
+                raise ValueError(_("Invalid BIDS anatomical landmark coordinates."))
+            if coordinate_metadata.get(f"{prefix}CoordinateSystem") not in (
+                None,
+                coordinate_metadata.get("EEGCoordinateSystem"),
+            ):
+                raise ValueError(
+                    _("BIDS landmarks and electrodes must use the same coordinate system.")
+                )
+            landmark_scale = EEGMontage._unit_scale(
+                coordinate_metadata.get(f"{prefix}CoordinateUnits", file_units or units)
+            )
+            for name in ("NAS", "LPA", "RPA"):
+                if name in landmarks:
+                    fiducials[name] = np.asarray(landmarks[name], dtype=float) * landmark_scale
+            break
+        if not electrodes:
+            raise ValueError(_("There are no EEG electrodes with positions in this montage."))
+        EEGMontage._validate_export_labels(electrodes)
+        if coordinate_system == "auto":
+            coordinate_system = file_frame or (
+                "fiducials" if all(name in fiducials for name in ("NAS", "LPA", "RPA")) else None
+            )
+        if coordinate_system not in ("fiducials", "head", "scanner_ras"):
+            raise ValueError(_("Choose how the EEG montage coordinates relate to the MRI."))
+        if file_frame == "head" and coordinate_system == "scanner_ras":
+            raise ValueError(_("This montage declares head coordinates, not MRI Scanner RAS."))
+        transform = np.eye(4)
+        if coordinate_system != "scanner_ras":
+            target = EEGMontage._get_world_fiducials()
+            if not all(name in target for name in ("NAS", "LPA", "RPA")):
+                raise ValueError(
+                    _(
+                        "Mark the MRI fiducials (Left Ear, Right Ear, Nasion) to define the "
+                        "MRI head coordinate system before converting this EEG montage."
+                    )
+                )
+            target = np.asarray([target[name] for name in ("NAS", "LPA", "RPA")])
+            transform = np.linalg.inv(ras_to_head_matrix(*target))
+            if coordinate_system == "fiducials":
+                if not all(name in fiducials for name in ("NAS", "LPA", "RPA")):
+                    raise ValueError(_("The EEG file needs NAS, LPA and RPA anatomical landmarks."))
+                source = np.asarray(
+                    [fiducials[name] for name in ("NAS", "LPA", "RPA")], dtype=float
+                )
+                transform = transform @ ras_to_head_matrix(*source)
+        world_to_image = np.linalg.inv(EEGMontage._image_to_scanner_ras_matrix()) @ transform
+        return [
+            EEGElectrode(label=name, position=(world_to_image @ [*position, 1])[:3].tolist())
+            for name, position in electrodes
+        ]
+
+    @staticmethod
+    def _read_text_montage(path, export_format, registered=False):
+        units, points, fiducials = None, [], {}
+        if export_format == "BIDS":
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                reader = csv.DictReader(stream, delimiter="\t")
+                if not {"name", "x", "y", "z"}.issubset(reader.fieldnames or ()):
+                    raise ValueError(_("The EEG TSV file needs name, x, y and z columns."))
+                for row in reader:
+                    coordinates = [row[axis] for axis in ("x", "y", "z")]
+                    if coordinates == ["n/a"] * 3:
+                        continue
+                    points.append((row["name"], EEGMontage._read_xyz(" ".join(coordinates))))
+        else:
+            units, points, fiducials = EEGMontage._read_text_points(path, export_format)
+        EEGMontage._validate_export_labels(points)
+        electrodes = []
+        names = {
+            "nas": "NAS",
+            "nz": "NAS",
+            "nasion": "NAS",
+            "fidnz": "NAS",
+            "lpa": "LPA",
+            "fidt9": "LPA",
+            "rpa": "RPA",
+            "fidt10": "RPA",
+        }
+        if registered:
+            names = {
+                "BIDS": {},
+                "ELC": {"LPA": "LPA", "Nz": "NAS", "RPA": "RPA"},
+                "SFP": {"FidNz": "NAS", "FidT9": "LPA", "FidT10": "RPA"},
+                "HPTS": {},
+            }[export_format]
+        elif export_format == "HPTS":
+            names = {}
+        for name, position in points:
+            landmark = names.get(name if registered else name.lower())
+            if landmark is None:
+                electrodes.append((name, position))
+            elif landmark in fiducials:
+                raise ValueError(_("Duplicate EEG anatomical landmark."))
+            else:
+                fiducials[landmark] = position
+        return electrodes, fiducials, units
+
+    @staticmethod
+    def _read_text_points(path, export_format):
+        lines = [
+            line.strip()
+            for line in path.read_text(encoding="utf-8-sig").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        if export_format == "ELC":
+            units = [line.split()[-1] for line in lines if line.split()[0] == "UnitPosition"]
+            if len(units) != 1:
+                raise ValueError(_("The ELC montage needs one UnitPosition entry."))
+            EEGMontage._unit_scale(units[0])
+            counts = [
+                line.split("=", 1)[1]
+                for line in lines
+                if line.startswith("NumberPositions") and "=" in line
+            ]
+            if len(counts) != 1:
+                raise ValueError(_("The ELC montage needs one NumberPositions entry."))
+            count = int(counts[0])
+            start = lines.index("Positions") + 1
+            end = lines.index("Labels")
+            if end - start != count or len(lines) - end - 1 != count:
+                raise ValueError(_("ELC position and label counts do not match."))
+            return (
+                units[0],
+                [
+                    (name, EEGMontage._read_xyz(position.split(":", 1)[-1]))
+                    for name, position in zip(lines[end + 1 :], lines[start:end])
+                ],
+                {},
+            )
+        electrodes, fiducials = [], {}
+        for line in lines:
+            fields = line.split()
+            if export_format == "HPTS":
+                if len(fields) != 5 or fields[0] not in ("cardinal", "eeg", "hpi", "extra"):
+                    raise ValueError(_("Invalid HPTS montage row."))
+                kind, name, *coordinates = fields
+                position = EEGMontage._read_xyz(" ".join(coordinates))
+                if kind == "cardinal":
+                    try:
+                        name = {"1": "LPA", "2": "NAS", "3": "RPA"}[name]
+                    except KeyError as error:
+                        raise ValueError(
+                            _("Invalid HPTS anatomical landmark identifier.")
+                        ) from error
+                    if name in fiducials:
+                        raise ValueError(_("Duplicate EEG anatomical landmark."))
+                    fiducials[name] = position
+                    continue
+                elif kind != "eeg":
+                    continue
+            else:
+                if len(fields) != 4:
+                    raise ValueError(_("Invalid SFP montage row."))
+                name, *coordinates = fields
+                position = EEGMontage._read_xyz(" ".join(coordinates))
+                if name == "headshape":
+                    continue
+            electrodes.append((name, position))
+        return None, electrodes, fiducials
+
+    @staticmethod
+    def _read_xyz(text):
+        values = [float(value) for value in text.split()]
+        if len(values) != 3 or not all(isfinite(value) for value in values):
+            raise ValueError(_("EEG positions require three finite coordinates."))
+        return values
+
+    @staticmethod
+    def _read_fif(path):
+        # shortcut: read head-frame ISOTRAK blocks; use a full FIFF reader for other frames.
+        names, frame, points, fiducials = None, 4, [], {}
+        blocks, digitization_blocks, padding = [], 0, 0
+        file_size = path.stat().st_size
+        with path.open("rb") as stream:
+            while stream.tell() < file_size:
+                start = stream.tell()
+                header = stream.read(16)
+                if len(header) != 16:
+                    raise ValueError(_("Truncated FIF tag header."))
+                kind, data_type, size, next_tag = unpack(">4i", header)
+                # Older InVesalius exports padded payloads, unlike standard FIFF tags.
+                if kind == 0 and padding:
+                    stream.seek(start + padding)
+                    header = stream.read(16)
+                    if len(header) != 16:
+                        raise ValueError(_("Truncated FIF tag header."))
+                    kind, data_type, size, next_tag = unpack(">4i", header)
+                if kind <= 0 or size < 0 or size > file_size - stream.tell() or next_tag < -1:
+                    raise ValueError(_("Invalid or unsupported FIF tag layout."))
+                if kind in (104, 105):
+                    if data_type != 3 or size != 4:
+                        raise ValueError(_("Invalid FIF block tag."))
+                    block = unpack(">i", stream.read(4))[0]
+                    if kind == 104:
+                        blocks.append(block)
+                        digitization_blocks += block == 107
+                    elif not blocks or blocks.pop() != block:
+                        raise ValueError(_("Unbalanced FIF blocks."))
+                elif 107 in blocks and kind in (213, 3506, 3507):
+                    data = stream.read(size)
+                    if kind == 213 and data_type == 33 and size == 20:
+                        point_kind, identifier, x, y, z = unpack(">ii3f", data)
+                        position = [x, y, z]
+                        if not all(isfinite(value) for value in position):
+                            raise ValueError(_("EEG positions require three finite coordinates."))
+                        if point_kind == 3:
+                            points.append((identifier, position))
+                        elif point_kind == 1:
+                            name = {1: "LPA", 2: "NAS", 3: "RPA"}.get(identifier)
+                            if identifier == 4:
+                                pass  # Inion is not used for three-landmark alignment.
+                            elif name is None or name in fiducials:
+                                raise ValueError(_("Invalid or duplicate FIF anatomical landmark."))
+                            else:
+                                fiducials[name] = position
+                    elif kind == 3506 and data_type == 3 and size == 4:
+                        frame = unpack(">i", data)[0]
+                    elif kind == 3507 and data_type == 10:
+                        names = [
+                            name.replace("{COLON}", ":")
+                            for name in data.decode("latin1").split(":")
+                        ]
+                    else:
+                        raise ValueError(_("Invalid FIF digitization tag."))
+                else:
+                    stream.seek(size, 1)
+                padding = (-size) % 4
+                if next_tag == -1:
+                    break
+                if next_tag:
+                    if next_tag < stream.tell() or next_tag > file_size - 16:
+                        raise ValueError(_("Invalid FIF next-tag pointer."))
+                    stream.seek(next_tag)
+                    padding = 0
+        points.sort(key=lambda point: point[0])
+        identifiers = [identifier for identifier, _position in points]
+        if names is None:
+            names = [f"EEG{identifier:03d}" for identifier in identifiers]
+        if (
+            frame != 4
+            or digitization_blocks != 1
+            or blocks
+            or len(names) != len(points)
+            or len(set(identifiers)) != len(identifiers)
+        ):
+            raise ValueError(
+                _("FIF electrode names, identifiers or head coordinate frame are invalid.")
+            )
+        return [(name, position) for name, (_identifier, position) in zip(names, points)], fiducials
+
+    @staticmethod
     def _export_bids(electrodes_path, coordsystem_path, electrodes, fiducials):
         coordinate_description = (
             "Scanner RAS coordinate system derived from the subject MRI affine transformation."
@@ -173,7 +754,8 @@ class EEGMontage:
         seen = set()
         for name, _position in electrodes:
             if (
-                not name
+                not isinstance(name, str)
+                or not name
                 or name != name.strip()
                 or any(character in name for character in "\r\n\t\x00")
                 or (
@@ -244,6 +826,9 @@ class EEGMontage:
         with path.open("wb") as stream:
             for kind, data_type, data in (*headers, *tags):
                 stream.write(pack(">4i", kind, data_type, len(data), 0) + data)
+                pad = (4 - len(data) % 4) % 4
+                if pad:
+                    stream.write(b"\x00" * pad)
             stream.write(pack(">4i", 108, 0, 0, -1))
 
     @staticmethod
@@ -353,18 +938,8 @@ class EEGMontage:
         from invesalius.project import Project
 
         image, project = Slice(), Project()
-        # Recover the positional affine using exactly the existing conversion.
-        # Slice.affine is inverse, spacing-scaled geometry, not a voxel affine.
-        points = [
-            EEGMontage._get_world_position(point)
-            for point in ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1))
-        ]
-        matrix = np.eye(4)
-        matrix[:3, 3] = points[0]
-        matrix[:3, :3] = np.asarray(points[1:]).T - np.asarray(points[0])[:, None]
+        matrix = EEGMontage._image_to_scanner_ras_matrix()
         image_to_ras = EEGMontage._transform_metadata("InVesalius image", "MRI Scanner RAS", matrix)
-        if image_to_ras["Matrix"] is None:
-            raise ValueError("The project does not have a valid MRI world coordinate system.")
         return {
             "Software": "InVesalius Navigator",
             "SoftwareVersion": str(invesalius.__version__),
@@ -387,6 +962,8 @@ class EEGMontage:
                 {
                     "Name": electrode.label,
                     "ElectrodeUUID": electrode.electrode_uuid,
+                    "DistanceMM": electrode.distance_mm,
+                    "MontageName": electrode.montage_name,
                     "CaptureRegistration": None,
                 }
                 for electrode in electrodes
@@ -406,6 +983,20 @@ class EEGMontage:
             "ExportedCoordinateUnits": "mm",
             "AdditionalTransformations": [],
         }
+
+    @staticmethod
+    def _image_to_scanner_ras_matrix():
+        # Recover the positional affine using the existing conversion, including its image Y flip.
+        points = [
+            EEGMontage._get_world_position(point)
+            for point in ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1))
+        ]
+        matrix = np.eye(4)
+        matrix[:3, 3] = points[0]
+        matrix[:3, :3] = np.asarray(points[1:]).T - np.asarray(points[0])[:, None]
+        if EEGMontage._transform_metadata("image", "ras", matrix)["Matrix"] is None:
+            raise ValueError(_("The project does not have a valid MRI world coordinate system."))
+        return matrix
 
     @staticmethod
     def _get_world_position(position) -> list[float]:

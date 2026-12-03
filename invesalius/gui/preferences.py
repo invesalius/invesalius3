@@ -564,7 +564,10 @@ class NavigationTab(wx.Panel):
         main_sizer.Add(conf_sizer, 0, wx.ALL | wx.EXPAND, 10)
         main_sizer.Add(bsizer_markers, 0, wx.ALL | wx.EXPAND, 10)
         # Creating MEP Mapping BoxSizer
-        if self.mep_configuration.get("mep_enabled") is True:
+        if (
+            self.session.GetConfig("mode") == const.MODE_NAVIGATOR
+            and self.mep_configuration.get("mep_enabled") is True
+        ):
             self.bsizer_mep = self.InitMEPMapping(None)
             main_sizer.Add(self.bsizer_mep, 0, wx.EXPAND | wx.ALL | wx.FIXED_MINSIZE, 10)
 
@@ -657,8 +660,9 @@ class NavigationTab(wx.Panel):
         #     wx.EVT_COMBOBOX, self.OnComboNameBrainSurface)
         combo_brain_surface_name.Bind(wx.EVT_COMBOBOX, self.OnComboName)
 
-        for n in range(len(self.proj.surface_dict)):
-            combo_brain_surface_name.Insert(str(self.proj.surface_dict[n].name), n)
+        for surface in self.proj.surface_dict.values():
+            if surface.frozen_map is None:
+                combo_brain_surface_name.Append(surface.name, surface)
 
         self.combo_brain_surface_name = combo_brain_surface_name
 
@@ -668,6 +672,8 @@ class NavigationTab(wx.Panel):
         )
         button_colour.Bind(csel.EVT_COLOURSELECT, self.OnSelectColour)
         self.button_colour = button_colour
+        button_colour.Enable(False)
+        Publisher.subscribe(self.UpdateSurfaceColourControl, "Update surface info in GUI")
 
         # Sizer which represents the first line
         line1 = wx.BoxSizer(wx.HORIZONTAL)
@@ -986,20 +992,31 @@ class NavigationTab(wx.Panel):
         from invesalius import project as prj
 
         self.proj = prj.Project()
-        surface_index = self.combo_brain_surface_name.GetSelection()
-        Publisher.sendMessage("Show single surface", index=surface_index, visibility=True)
+        surface_index = self.combo_brain_surface_name.GetClientData(
+            self.combo_brain_surface_name.GetSelection()
+        ).index
         Publisher.sendMessage("Get brain surface actor", index=surface_index)
-        Publisher.sendMessage("Press motor map button", pressed=True)
 
         self.button_colour.SetColour(
             [int(value * 255) for value in self.proj.surface_dict[surface_index].colour]
         )
+        self.button_colour.Enable(self.proj.surface_dict[surface_index].can_edit_colour)
+
+    def UpdateSurfaceColourControl(self, surface):
+        selection = self.combo_brain_surface_name.GetSelection()
+        if (
+            selection != wx.NOT_FOUND
+            and self.combo_brain_surface_name.GetClientData(selection) is surface
+        ):
+            self.button_colour.Enable(surface.can_edit_colour)
 
     def OnSelectColour(self, evt):
         colour = [value / 255.0 for value in self.button_colour.GetColour()]
         Publisher.sendMessage(
             "Set surface colour",
-            surface_index=self.combo_brain_surface_name.GetSelection(),
+            surface_index=self.combo_brain_surface_name.GetClientData(
+                self.combo_brain_surface_name.GetSelection()
+            ).index,
             colour=colour,
         )
 
@@ -1563,12 +1580,13 @@ class ObjectTab(wx.Panel):
         # Also used to edit coil registrations by overwriting to the same name
         if self.tracker.IsTrackerInitialized():
             dialog = dlg.ObjectCalibrationDialog(
+                wx.GetTopLevelParent(self),
                 self.tracker,
                 self.navigation.n_coils,
                 self.pedal_connector,
             )
             try:
-                if dialog.ShowModal() == wx.ID_OK:
+                if dialog.InitializeObject() and dialog.ShowModal() == wx.ID_OK:
                     (coil_name, coil_path, obj_fiducials, obj_orients, obj_id, tracker_id) = (
                         dialog.GetValue()
                     )
@@ -1576,7 +1594,7 @@ class ObjectTab(wx.Panel):
                     if self.navigation.n_coils > 1 and coil_name in self.coil_registrations:
                         # Warn that we are overwriting an old registration
                         dialog = wx.TextEntryDialog(
-                            None,
+                            self,
                             _(
                                 "A registration with this name already exists. Enter a new name or overwrite an old coil registration"
                             ),
@@ -1986,6 +2004,12 @@ class RobotSetupPanel(wx.Panel):
         Publisher.subscribe(
             self.OnSetRobotTransformationMatrix, "Robot transformation matrix seted"
         )
+        # External controller (attached via --remote-host): allow it to
+        # trigger the robot reconnection routine.
+        import invesalius.session as ses
+
+        if ses.Session().GetConfig("external_controller"):
+            Publisher.subscribe(self.OnRobotConnect, "Robot Recovery: Restart Robot Connection")
 
     def HideParent(self):  # hide preferences dialog box
         self.GetGrandParent().GetGrandParent().Hide()
@@ -2074,7 +2098,7 @@ class RobotSetupPanel(wx.Panel):
 
             confirm_dlg.Destroy()
 
-    def OnRobotConnect(self, evt):
+    def OnRobotConnect(self, evt=None):
         robot_ip = self.robot.robot_ip
         if robot_ip is not None and self.verifyFormatIP(robot_ip):
             self.status_text.SetLabelText(_("Trying to connect to robot..."))
@@ -2353,10 +2377,6 @@ class TrackerTab(wx.Panel):
         Publisher.sendMessage("Coil selection done", done=self.navigation.CoilSelectionDone())
 
     def OnChooseTracker(self, evt, ctrl):
-        if sys.platform == "darwin":
-            wx.CallAfter(self.GetParent().Hide)
-        else:
-            self.HideParent()
         Publisher.sendMessage("Begin busy cursor")
         Publisher.sendMessage("Update status text in GUI", label=_("Configuring tracker ..."))
         if hasattr(evt, "GetSelection"):
@@ -2376,10 +2396,6 @@ class TrackerTab(wx.Panel):
         Publisher.sendMessage("Coil selection done", done=self.navigation.CoilSelectionDone())
         ctrl.SetSelection(self.tracker.tracker_id)
         Publisher.sendMessage("End busy cursor")
-        if sys.platform == "darwin":
-            wx.CallAfter(self.GetParent().Show)
-        else:
-            self.ShowParent()
 
     def OnChooseReferenceMode(self, evt, ctrl):
         Navigation(None, None).SetReferenceMode(evt.GetSelection())

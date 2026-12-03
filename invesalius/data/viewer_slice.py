@@ -20,6 +20,7 @@
 import collections
 import os
 import sys
+from functools import partial
 
 import wx
 from vtkmodules.vtkFiltersGeneral import vtkCursor3D
@@ -706,15 +707,21 @@ class Viewer(wx.Panel):
             self.UpdateSlicesPosition(position[:3])
 
     def ScrollSlice(self, coord):
+        # Apply navigation updates before rendering the slices in the same GUI callback.
+        send = (
+            Publisher.sendMessage
+            if self.nav_status
+            else partial(wx.CallAfter, Publisher.sendMessage)
+        )
         if self.orientation == "AXIAL":
-            wx.CallAfter(Publisher.sendMessage, ("Set scroll position", "SAGITAL"), index=coord[0])
-            wx.CallAfter(Publisher.sendMessage, ("Set scroll position", "CORONAL"), index=coord[1])
+            send(("Set scroll position", "SAGITAL"), index=coord[0])
+            send(("Set scroll position", "CORONAL"), index=coord[1])
         elif self.orientation == "SAGITAL":
-            wx.CallAfter(Publisher.sendMessage, ("Set scroll position", "AXIAL"), index=coord[2])
-            wx.CallAfter(Publisher.sendMessage, ("Set scroll position", "CORONAL"), index=coord[1])
+            send(("Set scroll position", "AXIAL"), index=coord[2])
+            send(("Set scroll position", "CORONAL"), index=coord[1])
         elif self.orientation == "CORONAL":
-            wx.CallAfter(Publisher.sendMessage, ("Set scroll position", "AXIAL"), index=coord[2])
-            wx.CallAfter(Publisher.sendMessage, ("Set scroll position", "SAGITAL"), index=coord[0])
+            send(("Set scroll position", "AXIAL"), index=coord[2])
+            send(("Set scroll position", "SAGITAL"), index=coord[0])
 
     def get_slice_data(self, render):
         # for slice_data in self.slice_data_list:
@@ -1446,7 +1453,7 @@ class Viewer(wx.Panel):
         self.slice_data.renderer.ResetCameraClippingRange()
 
     def UpdateRender(self):
-        if self.dual_navigation:
+        if self.dual_navigation or (self.nav_status and not self.interactor.IsShownOnScreen()):
             return
         self.interactor.Render()
 
@@ -1742,6 +1749,8 @@ class Viewer(wx.Panel):
     def ChangeSliceNumber(self, index):
         self.scroll.SetThumbPosition(int(index))
         pos = self.scroll.GetThumbPosition()
+        if self.nav_status and pos == self.slice_data.number:
+            return
         self.set_slice_number(pos)
         if not self.nav_status:
             self.UpdateRender()

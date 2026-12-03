@@ -288,6 +288,10 @@ WILDCARD_OPEN = "InVesalius 3 project (*.inv3)|*.inv3|All files (*.*)|*.*"
 WILDCARD_ANALYZE = "Analyze 7.5 (*.hdr)|*.hdr|All files (*.*)|*.*"
 
 WILDCARD_NIFTI = "NIfTI 1 (*.nii;*.nii.gz;*.hdr)|*.nii;*.nii.gz;*.hdr|All files (*.*)|*.*"
+WILDCARD_VOLUME = (
+    "NIfTI / FreeSurfer (*.nii;*.nii.gz;*.hdr;*.mgh;*.mgz)|"
+    "*.nii;*.nii.gz;*.hdr;*.mgh;*.mgz|All files (*.*)|*.*"
+)
 # ".[jJ][pP][gG]"
 WILDCARD_PARREC = "PAR/REC (*.par)|*.par|All files (*.*)|*.*"
 
@@ -415,7 +419,9 @@ def ShowImportBitmapDirDialog(self) -> str | None:
 
 
 def ShowImportOtherFilesDialog(
-    id_type: wx.WindowIDRef, msg: str = "Import NIFTi 1 file"
+    id_type: wx.WindowIDRef,
+    msg: str = "Import NIFTi 1 file",
+    wildcard: str = WILDCARD_NIFTI,
 ) -> str | bytes | None:
     # Default system path
     session = ses.Session()
@@ -425,7 +431,7 @@ def ShowImportOtherFilesDialog(
         message=msg,
         defaultDir=last_directory,
         defaultFile="",
-        wildcard=WILDCARD_NIFTI,
+        wildcard=wildcard,
         style=wx.FD_OPEN | wx.FD_CHANGE_DIR,
     )
 
@@ -480,7 +486,7 @@ def ShowImportOtherFilesDialog(
     return filename
 
 
-def ShowImportMeshFilesDialog() -> str | None:
+def ShowImportMeshFilesDialog(parent: wx.Window | None = None) -> str | None:
     from invesalius.data.slice_ import Slice
 
     # Default system path
@@ -494,7 +500,10 @@ def ShowImportMeshFilesDialog() -> str | None:
 
     if Slice().has_affine():
         dlg = FileSelectionDialog(
-            title=dlg_message, default_dir=last_directory, wildcard=WILDCARD_MESH_FILES
+            title=dlg_message,
+            default_dir=last_directory,
+            wildcard=WILDCARD_MESH_FILES,
+            parent=parent,
         )
         conversion_radio_box = wx.RadioBox(
             dlg,
@@ -507,7 +516,7 @@ def ShowImportMeshFilesDialog() -> str | None:
         dlg.FitSizers()
     else:
         dlg = wx.FileDialog(
-            None,
+            parent,
             message=dlg_message,
             defaultDir=last_directory,
             wildcard=WILDCARD_MESH_FILES,
@@ -516,6 +525,9 @@ def ShowImportMeshFilesDialog() -> str | None:
         # stl filter is default
         dlg.SetFilterIndex(0)
         conversion_radio_box = None
+
+    if parent is not None:
+        dlg.CentreOnParent()
 
     # Show the dialog and retrieve the user response. If it is the OK response,
     # process the data.
@@ -1107,10 +1119,18 @@ def SurfaceIndexNotExist(index: int) -> None:
 # ----------------------------------
 
 
-def ShowNavigationTrackerWarning(trck_id: int, lib_mode: str) -> None:
+def ShowNavigationTrackerWarning(
+    trck_id: int,
+    lib_mode: str,
+    expected_n_coils: int | None = None,
+    detected_n_coils: int | None = None,
+) -> None:
     """
     Spatial Tracker connection error
     """
+    if lib_mode in ("cancelled", "coil selection required"):
+        return
+
     trck = {
         const.SELECT: "Tracker",
         const.MTC: "Claron MicronTracker",
@@ -1133,6 +1153,12 @@ def ShowNavigationTrackerWarning(trck_id: int, lib_mode: str) -> None:
         msg = _("Coil marker is not visible.")
     elif lib_mode == "head marker not visible":
         msg = _("Head marker is not visible.")
+    elif lib_mode == "coil count mismatch":
+        msg = _(
+            "Cannot connect to {tracker}: the tracker configuration file does not contain "
+            "enough coils. {expected} coil(s) required, {actual} found. "
+            "Adjust the coil count in Preferences or select another file and try again."
+        ).format(tracker=trck[trck_id], expected=expected_n_coils, actual=detected_n_coils)
     elif lib_mode == "error":
         msg = trck[trck_id] + _(" is not installed.")
     elif lib_mode == "disconnect":
@@ -4120,6 +4146,7 @@ class MaskDensityDialog(wx.Dialog):
 class ObjectCalibrationDialog(wx.Dialog):
     def __init__(
         self,
+        parent: wx.Dialog | wx.Frame | wx.Window,
         tracker: "Tracker",
         n_coils: "int",
         pedal_connector: "PedalConnector",
@@ -4139,37 +4166,13 @@ class ObjectCalibrationDialog(wx.Dialog):
 
         wx.Dialog.__init__(
             self,
-            wx.GetApp().GetTopWindow(),
+            parent,
             -1,
             _("Object calibration"),
             size=(450, 440),
             style=wx.DEFAULT_DIALOG_STYLE | wx.FRAME_FLOAT_ON_PARENT | wx.STAY_ON_TOP,
         )
-
-        self._init_gui()
-        self._init_pedal()
-        self.InitializeObject()
-
-    def _GetROMBasename(self, obj_id):
-        """Get the ROM file basename (without extension) for a given obj_id.
-
-        For trackers like NDI Polaris, each coil has a ROM file. The obj_id
-        maps to the ROM file index as: obj_id=2 -> obj_dirs[0], etc.
-
-        Returns the basename without extension, or None if not available.
-        """
-        connection = self.tracker.tracker_connection
-        if connection is None or connection.configuration is None:
-            return None
-        obj_dirs = connection.configuration.get("obj_dirs", None)
-        if obj_dirs is None:
-            return None
-        rom_index = obj_id - 2
-        if 0 <= rom_index < len(obj_dirs):
-            basename = os.path.basename(obj_dirs[rom_index])
-            name, _ = os.path.splitext(basename)
-            return name
-        return None
+        self.SetPosition(wx.GetApp().GetTopWindow().GetScreenPosition() + wx.Point(20, 20))
 
     def _init_gui(self) -> None:
         self.interactor = wxVTKRenderWindowInteractor(self, -1, size=self.GetSize())
@@ -4188,21 +4191,19 @@ class ObjectCalibrationDialog(wx.Dialog):
         tooltip = _("Select the hardware port / tracker sensor for the coil to be calibrated.")
 
         choices = []
-        self.obj_id_map = {}
+        # Map selection positions to rows, since coil names may be repeated or edited.
+        self.obj_ids = []
 
         if self.n_coils == 1:
             label = _("Stylus (Single)")
             choices.append(label)
-            self.obj_id_map[label] = 0
+            self.obj_ids.append(0)
 
-        is_polaris = self.tracker_id in (const.POLARIS, const.POLARISP4)
         for i in range(2, max_obj_id):
-            label = None
-            if is_polaris:
-                label = self._GetROMBasename(i)
+            label = self.tracker.GetCoilName(i) if self.n_coils > 1 else None
             label = label or _(f"Coil {i - 1}")
             choices.append(label)
-            self.obj_id_map[label] = i
+            self.obj_ids.append(i)
 
         self.choice_obj_id = choice_obj_id = wx.ComboBox(
             self,
@@ -4216,23 +4217,18 @@ class ObjectCalibrationDialog(wx.Dialog):
         choice_obj_id.Bind(wx.EVT_COMBOBOX, self.OnChooseObjID)
 
         # Determine initial selection based on default obj_id
-        for lbl, idx in self.obj_id_map.items():
-            if idx == self.obj_id:
-                choice_obj_id.SetStringSelection(lbl)
-                break
-        else:
-            if choices:
-                choice_obj_id.SetStringSelection(choices[0])
-                self.obj_id = self.obj_id_map[choices[0]]
+        if self.obj_id in self.obj_ids:
+            choice_obj_id.SetSelection(self.obj_ids.index(self.obj_id))
+        elif choices:
+            choice_obj_id.SetSelection(0)
+            self.obj_id = self.obj_ids[0]
 
         choice_obj_id.Enable(True)
 
         if self.tracker_id == const.PATRIOT or self.tracker_id == const.ISOTRAKII:
-            for lbl, idx in self.obj_id_map.items():
-                if idx == 0:
-                    self.obj_id = 0
-                    choice_obj_id.SetStringSelection(lbl)
-                    break
+            if 0 in self.obj_ids:
+                self.obj_id = 0
+                choice_obj_id.SetSelection(self.obj_ids.index(0))
             choice_obj_id.Enable(False)
 
         # ComboBox for sensor selection for FASTRAK
@@ -4332,9 +4328,12 @@ class ObjectCalibrationDialog(wx.Dialog):
     def ObjectImportDialog(self) -> Literal[0, 1]:
         msg = _("Would like to use InVesalius default object?")
         if sys.platform == "darwin":
-            dlg = wx.MessageDialog(None, "", msg, wx.ICON_QUESTION | wx.YES_NO)
+            dlg = wx.MessageDialog(self.GetParent(), "", msg, wx.ICON_QUESTION | wx.YES_NO)
         else:
-            dlg = wx.MessageDialog(None, msg, "InVesalius 3", wx.ICON_QUESTION | wx.YES_NO)
+            dlg = wx.MessageDialog(
+                self.GetParent(), msg, "InVesalius 3", wx.ICON_QUESTION | wx.YES_NO
+            )
+        dlg.CentreOnParent()
         answer = dlg.ShowModal()
         dlg.Destroy()
 
@@ -4344,11 +4343,6 @@ class ObjectCalibrationDialog(wx.Dialog):
             return 0
 
     def ShowObject(self, polydata: vtkPolyData) -> None:
-        if polydata.GetNumberOfPoints() == 0:
-            wx.MessageBox(
-                _("InVesalius was not able to import this surface"), _("Import surface error")
-            )
-
         transform = vtkTransform()
         transform.RotateZ(90)
 
@@ -4397,17 +4391,19 @@ class ObjectCalibrationDialog(wx.Dialog):
             path = os.path.join(inv_paths.OBJ_DIR, "magstim_fig8_coil.stl")
 
         else:
-            path = ShowImportMeshFilesDialog()
+            path = ShowImportMeshFilesDialog(parent=self.GetParent())
 
             # Return if the open file dialog was canceled.
             if path is None:
                 return False
 
             # Validate the file extension.
-            valid_extensions = (".stl", "ply", ".obj", ".vtp")
+            valid_extensions = (".stl", ".ply", ".obj", ".vtp")
             if not path.lower().endswith(valid_extensions):
                 wx.MessageBox(
-                    _("File format not recognized by InVesalius"), _("Import surface error")
+                    _("File format not recognized by InVesalius"),
+                    _("Import surface error"),
+                    parent=self.GetParent(),
                 )
                 return False
 
@@ -4418,15 +4414,26 @@ class ObjectCalibrationDialog(wx.Dialog):
 
         return True
 
-    def InitializeObject(self) -> None:
-        success = self.ConfigureObject()
-        if success:
-            # XXX: Is this back and forth encoding and decoding needed? Maybe path could be encoded
-            #   only where it is needed, and mostly remain as a string in self.coil_path and elsewhere.
-            #
-            object_path = self.coil_path.decode(const.FS_ENCODE)
-            self.polydata = pu.LoadPolydata(path=object_path)
-            self.ShowObject(polydata=self.polydata)
+    def InitializeObject(self) -> bool:
+        """Choose the mesh before creating VTK controls, which show their parents on GTK."""
+        if not self.ConfigureObject():
+            return False
+        # XXX: Is this back and forth encoding and decoding needed? Maybe path could be encoded
+        #   only where it is needed, and mostly remain as a string in self.coil_path and elsewhere.
+        #
+        object_path = self.coil_path.decode(const.FS_ENCODE)
+        self.polydata = pu.LoadPolydata(path=object_path)
+        if self.polydata.GetNumberOfPoints() == 0:
+            wx.MessageBox(
+                _("InVesalius was not able to import this surface"),
+                _("Import surface error"),
+                parent=self.GetParent(),
+            )
+            return False
+        self._init_gui()
+        self.ShowObject(polydata=self.polydata)
+        self._init_pedal()
+        return True
 
     def OnCreateObjectText(self, name: str, coord: Sequence[float]) -> tuple[vtkActor, vtkFollower]:
         ball_source = vtkSphereSource()
@@ -4547,9 +4554,9 @@ class ObjectCalibrationDialog(wx.Dialog):
         self.ResetObjectFiducials()
 
     def OnChooseObjID(self, evt: wx.CommandEvent) -> None:
-        selection_label = evt.GetEventObject().GetStringSelection()
-        if selection_label in self.obj_id_map:
-            self.obj_id = self.obj_id_map[selection_label]
+        selection = evt.GetSelection()
+        if 0 <= selection < len(self.obj_ids):
+            self.obj_id = self.obj_ids[selection]
 
         # choice_sensor is only shown for relevant trackers like Polhemus FASTRAK
         # If obj_id=0, (ie. the stylus is attached to the coil), the sensor is not used, so hide this
@@ -4569,14 +4576,12 @@ class ObjectCalibrationDialog(wx.Dialog):
 
     def GetValue(
         self,
-    ) -> tuple[np.ndarray, np.ndarray, int, bytes | None, vtkPolyData | None]:
+    ) -> tuple[str, bytes | None, np.ndarray, np.ndarray, int, int]:
         coil_name = "default_coil"
 
         if self.n_coils > 1:
             is_polaris = self.tracker_id in (const.POLARIS, const.POLARISP4)
-
-            rom_name = self._GetROMBasename(self.obj_id) if is_polaris else None
-
+            rom_name = self.tracker.GetCoilName(self.obj_id) if is_polaris else None
             coil_name = rom_name or self.choice_obj_id.GetValue().strip() or "coil"
 
         return (
@@ -5317,6 +5322,11 @@ class CreateBrainTargetDialog(wx.Dialog):
         combo_brain_surface_name.SetSelection(init_surface)
         self.surface = self.proj.surface_dict[init_surface].polydata
         self.brain_surface = self.proj.surface_dict[init_surface].polydata
+        if ses.Session().GetConfig("mode") == const.MODE_NAVIGATOR:
+            brain_surface = self.proj.GetBrainSurface()
+            if brain_surface is not None:
+                combo_brain_surface_name.SetSelection(brain_surface.index)
+                self.brain_surface = brain_surface.polydata
         if self.peel_brain_actor:
             self.peel_brain_actor.PickableOff()
             self.ren.AddActor(self.peel_brain_actor)
@@ -6346,6 +6356,53 @@ class SurfaceSmoothingProgressWindow:
         self.dlg.Destroy()
 
 
+def ShowEEGMontageImportDialog(parent: wx.Window) -> dict | None:
+    """Supply coordinate information missing from an external EEG montage."""
+    dialog = wx.Dialog(parent, title=_("Import EEG montage"))
+    coordinate_systems = ("auto", "fiducials", "head", "scanner_ras")
+    unit_values = (None, "mm", "cm", "m")
+    layout = wx.BoxSizer(wx.VERTICAL)
+    explanation = wx.StaticText(
+        dialog,
+        label=_(
+            "Use the file's declared coordinate system or define its frame from anatomical landmarks. "
+            "Head-coordinate conversion requires Nasion, Left Ear and Right Ear marked in the MRI. "
+            "Defining the source frame from landmarks also requires them in the file. "
+            "For SFP or TSV without coordinate metadata, select the units."
+        ),
+    )
+    explanation.Wrap(500)
+    layout.Add(explanation, 0, wx.EXPAND | wx.ALL, 10)
+    layout.Add(wx.StaticText(dialog, label=_("Coordinate conversion:")), 0, wx.LEFT | wx.RIGHT, 10)
+    alignment = wx.Choice(
+        dialog,
+        choices=[
+            _("Automatic: declared coordinate system or file landmarks"),
+            _("Define the source frame using NAS, LPA and RPA"),
+            _("MNE head: X right, Y anterior, Z superior"),
+            _("Scanner RAS of this MRI (positions already aligned)"),
+        ],
+    )
+    alignment.SetSelection(0)
+    layout.Add(alignment, 0, wx.EXPAND | wx.ALL, 10)
+    layout.Add(wx.StaticText(dialog, label=_("Coordinate units:")), 0, wx.LEFT | wx.RIGHT, 10)
+    units = wx.Choice(dialog, choices=[_("From file (HPTS default: mm)"), "mm", "cm", "m"])
+    units.SetSelection(0)
+    layout.Add(units, 0, wx.EXPAND | wx.ALL, 10)
+    layout.Add(dialog.CreateButtonSizer(wx.OK | wx.CANCEL), 0, wx.EXPAND | wx.ALL, 10)
+    dialog.SetSizerAndFit(layout)
+    dialog.CentreOnParent()
+    try:
+        if dialog.ShowModal() != wx.ID_OK:
+            return None
+        return {
+            "coordinate_system": coordinate_systems[alignment.GetSelection()],
+            "units": unit_values[units.GetSelection()],
+        }
+    finally:
+        dialog.Destroy()
+
+
 def ShowEEGMontageExportDialog(
     parent: wx.Window, default_directory: str = ""
 ) -> tuple[str, str] | None:
@@ -6761,6 +6818,7 @@ class SelectNiftiVolumeDialog(wx.Dialog):
         self.cmb_volume = wx.ComboBox(
             self, -1, choices=volumes, style=wx.CB_DROPDOWN | wx.CB_READONLY
         )
+        self.cmb_volume.SetSelection(0)
 
         button_ok = wx.Button(self, wx.ID_OK)
         button_ok.SetHelpText("")
@@ -6819,6 +6877,33 @@ def DialogRescalePixelIntensity(max_intensity: float, unique_values: Any) -> boo
 
     dlg.Destroy()
     return status
+
+
+class SelectOptitrackCoilsDialog(wx.Dialog):
+    def __init__(self, coil_names: list[str], n_coils: int):
+        super().__init__(
+            wx.GetApp().GetTopWindow(),
+            title=_("Select Optitrack coils"),
+            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+        )
+        self.n_coils = n_coils
+        self.coils = wx.CheckListBox(self, choices=coil_names, size=(350, 200))
+        self.coils.Bind(wx.EVT_CHECKLISTBOX, self.OnCheckCoil)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        message = _("Select exactly {count} coil(s) to track:").format(count=n_coils)
+        sizer.Add(wx.StaticText(self, label=message), 0, wx.ALL, 10)
+        sizer.Add(self.coils, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
+        sizer.Add(self.CreateButtonSizer(wx.OK | wx.CANCEL), 0, wx.EXPAND | wx.ALL, 10)
+        self.SetSizerAndFit(sizer)
+        self.FindWindow(wx.ID_OK).Enable(False)
+        self.CenterOnParent()
+
+    def OnCheckCoil(self, evt: wx.CommandEvent) -> None:
+        self.FindWindow(wx.ID_OK).Enable(len(self.coils.GetCheckedItems()) == self.n_coils)
+
+    def GetValue(self) -> list[str]:
+        return list(self.coils.GetCheckedStrings())
 
 
 class ConfigureOptitrackDialog(wx.Dialog):
@@ -7451,8 +7536,17 @@ class SetCOMPort(wx.Dialog):
 
         if sys.platform.startswith("win"):
             ports = [comport.device for comport in serial.tools.list_ports.comports()]
+        elif sys.platform.startswith("linux"):
+            # Linux: list the real serial devices instead of raising; when none
+            # is found, fall back to the historically used force-sensor port
+            # (overridable via the FORCE_SENSOR_PORT environment variable).
+            ports = sorted(comport.device for comport in serial.tools.list_ports.comports())
+            if not ports:
+                ports = [os.getenv("FORCE_SENSOR_PORT", "/dev/ttyUSB0")]
         else:
-            raise OSError("Unsupported platform")
+            raise NotImplementedError(
+                "Serial port listing is only implemented for Windows and Linux"
+            )
         return ports
 
     def _init_gui(self) -> None:
@@ -7758,7 +7852,7 @@ class PeelsCreationDlg(wx.Dialog):
         mask_box = wx.StaticBox(self, -1, _("From mask"))
         from_mask_stbox = wx.StaticBoxSizer(mask_box, wx.VERTICAL)
 
-        self.cb_masks = wx.ComboBox(self, wx.ID_ANY, choices=[])
+        self.cb_masks = wx.ComboBox(self, wx.ID_ANY, choices=[], style=wx.CB_READONLY)
         self.from_mask_rb = wx.RadioButton(self, -1, "", style=wx.RB_GROUP)
 
         internal_sizer = wx.BoxSizer(wx.HORIZONTAL)
@@ -7806,17 +7900,17 @@ class PeelsCreationDlg(wx.Dialog):
         import invesalius.project as prj
 
         inv_proj = prj.Project()
-        choices = [i.name for i in inv_proj.mask_dict.values()]
-        try:
-            initial_value = choices[0]
-            enable = True
-        except IndexError:
-            initial_value = ""
-            enable = False
+        self.cb_masks.Clear()
+        for mask in inv_proj.mask_dict.values():
+            self.cb_masks.Append(mask.name, mask)
+        if self.cb_masks.GetCount():
+            self.cb_masks.SetSelection(0)
+        self.btn_ok.Enable(bool(self.cb_masks.GetCount()))
 
-        self.cb_masks.SetItems(choices)
-        self.cb_masks.SetValue(initial_value)
-        self.btn_ok.Enable(enable)
+    def get_source(self):
+        if self.method == self.FROM_FILES:
+            return self.mask_path
+        return self.cb_masks.GetClientData(self.cb_masks.GetSelection())
 
     def on_select_method(self, evt: wx.CommandEvent) -> None:
         radio_selected = evt.GetEventObject()
@@ -7847,8 +7941,10 @@ class PeelsCreationDlg(wx.Dialog):
 
 
 class FileSelectionDialog(wx.Dialog):
-    def __init__(self, title: str, default_dir: str, wildcard: str):
-        wx.Dialog.__init__(self, wx.GetApp().GetTopWindow())
+    def __init__(
+        self, title: str, default_dir: str, wildcard: str, parent: wx.Window | None = None
+    ):
+        wx.Dialog.__init__(self, parent or wx.GetApp().GetTopWindow())
         self.SetTitle(title)
 
         self.default_dir = default_dir
@@ -8018,6 +8114,67 @@ class ProjectLoadProgressDialog:
                 continue_loading, skip = self.dlg.Update(value)
 
             if not continue_loading:
+                self.cancelled = True
+                return False
+
+            return True
+        except Exception:
+            return False
+
+    def WasCancelled(self) -> bool:
+        """Check if user cancelled the operation."""
+        return self.cancelled
+
+    def Close(self) -> None:
+        """Close and destroy the progress dialog."""
+        try:
+            if self.dlg:
+                self.dlg.Destroy()
+                self.dlg = None
+        except Exception:
+            pass
+
+
+class MaskProgressDialog:
+    """Progress dialog for mask import/export operations with cancellation support."""
+
+    def __init__(self, title: str, parent: Optional[wx.Window] = None):
+        if parent is None:
+            parent = wx.GetApp().GetTopWindow()
+
+        self.title = title
+        self.msg = _("Initializing...")
+        self.style = wx.PD_APP_MODAL | wx.PD_CAN_ABORT | wx.PD_ELAPSED_TIME | wx.PD_AUTO_HIDE
+        self.cancelled = False
+
+        self.dlg = wx.ProgressDialog(
+            self.title, self.msg, maximum=100, parent=parent, style=self.style
+        )
+
+        # Force the dialog to paint before operation starts
+        wx.SafeYield()
+
+    def Update(self, value: int, message: str = "") -> bool:
+        """
+        Update progress dialog.
+
+        Args:
+            value: Progress value (0-100)
+            message: Status message to display
+
+        Returns:
+            True if should continue, False if cancelled
+        """
+        if self.cancelled:
+            return False
+
+        try:
+            if message:
+                continue_op, skip = self.dlg.Update(value, message)
+            else:
+                continue_op, skip = self.dlg.Update(value)
+
+            if not continue_op:
                 self.cancelled = True
                 return False
 

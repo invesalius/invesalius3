@@ -156,7 +156,7 @@ class UpdateNavigationScene(threading.Thread):
         self._slice_render_interval = max(self.sle, 1.0 / 10.0)
         self._loop_sleep = max(self.sle, 1.0 / 120.0)
         self._last_pose_update = 0.0
-        self._last_dispatch = 0.0
+        self._dispatch_ready_at = 0.0
         self._dispatch_pending = False
         self._last_slice_render = 0.0
 
@@ -179,7 +179,19 @@ class UpdateNavigationScene(threading.Thread):
         trigger_on,
         enorm_data,
     ):
+        started_at = time.monotonic()
         try:
+            if (
+                self.view_tracts
+                and self.navigation.e_field_loaded
+                and main_coil == self.navigation.main_coil
+            ):
+                Publisher.sendMessage(
+                    "Update tract seed based efield",
+                    coord_tracts_queue=self.navigation.coord_tracts_queue,
+                    fallback_m_img=m_imgs.get(main_coil, probe_m_img),
+                    current_revision=self.navigation.e_field_revision,
+                )
             if tracts_payload is not None:
                 bundle, affine_vtk, coord_offset, coord_offset_w = tracts_payload
                 Publisher.sendMessage("Remove tracts", coil_name=main_coil)
@@ -195,9 +207,12 @@ class UpdateNavigationScene(threading.Thread):
             if trigger_on:
                 Publisher.sendMessage("Create marker", marker_type=MarkerType.COIL_POSE)
 
+            # Slice extraction and rendering share a cadence so pose updates do
+            # not queue more slice work than the GUI can display.
+            if slice_render and not self.navigation.dual_navigation:
+                Publisher.sendMessage("Update slices position", position=coord[:3])
+
             if update_pose:
-                if not self.navigation.dual_navigation:
-                    Publisher.sendMessage("Update slices position", position=coord[:3])
                 Publisher.sendMessage("Set cross focal point", position=coord)
                 Publisher.sendMessage(
                     "Update volume viewer pointer",
@@ -223,7 +238,7 @@ class UpdateNavigationScene(threading.Thread):
                         flag=self.peel_loaded,
                     )
 
-                    if self.e_field_loaded:
+                    if self.navigation.e_field_loaded and main_coil == self.navigation.main_coil:
                         Publisher.sendMessage(
                             "Update point location for e-field calculation",
                             m_img=m_imgs[main_coil],
@@ -251,6 +266,11 @@ class UpdateNavigationScene(threading.Thread):
                 if slice_render and not self.navigation.dual_navigation:
                     Publisher.sendMessage("Update slice viewer")
         finally:
+            finished_at = time.monotonic()
+            self._dispatch_ready_at = finished_at
+            # Leave time for wx input and paint events when a frame overruns.
+            if finished_at - started_at >= 1.0 / 30.0:
+                self._dispatch_ready_at += 1.0 / 120.0
             self._dispatch_pending = False
 
     def run(self):
@@ -281,14 +301,6 @@ class UpdateNavigationScene(threading.Thread):
             tracts_payload = None
             if self.view_tracts:
                 try:
-                    if self.e_field_loaded:
-                        wx.CallAfter(
-                            Publisher.sendMessage,
-                            "Update tract seed based efield",
-                            coord_tracts_queue=self.navigation.coord_tracts_queue,
-                            fallback_m_img=m_imgs.get(main_coil, probe_m_img),
-                            current_revision=self.navigation.e_field_revision,
-                        )
                     bundle, affine_vtk, coord_offset, coord_offset_w = (
                         self.tracts_queue.get_nowait()
                     )
@@ -311,44 +323,45 @@ class UpdateNavigationScene(threading.Thread):
             update_pose = now - self._last_pose_update >= self._render_interval
             render = now - self._last_render >= self._render_interval
             slice_render = render and (now - self._last_slice_render >= self._slice_render_interval)
-            enorm_data = None
-            if update_pose and coil_visible and self.e_field_loaded:
-                try:
-                    enorm_data = self.e_field_norms_queue.get_nowait()
-                except queue.Empty:
-                    pass
-                else:
-                    self.e_field_norms_queue.task_done()
+            if (
+                not self._dispatch_pending
+                and now >= self._dispatch_ready_at
+                and (update_pose or render or tracts_payload is not None or trigger_on)
+            ):
+                enorm_data = None
+                if update_pose and coil_visible and self.navigation.e_field_loaded:
+                    try:
+                        enorm_data = self.e_field_norms_queue.get_nowait()
+                    except queue.Empty:
+                        pass
+                    else:
+                        self.e_field_norms_queue.task_done()
 
-            if update_pose:
-                self._last_pose_update = now
-            if render:
-                self._last_render = now
-            if slice_render:
-                self._last_slice_render = now
-
-            if update_pose or render or tracts_payload is not None or trigger_on:
-                if not self._dispatch_pending and now - self._last_dispatch >= self._loop_sleep:
-                    self._last_dispatch = now
-                    self._dispatch_pending = True
-                    wx.CallAfter(
-                        self._dispatch_updates,
-                        update_pose=update_pose,
-                        render=render,
-                        slice_render=slice_render,
-                        coord=coord,
-                        probe_visible=probe_visible,
-                        head_visible=marker_visibilities[1],
-                        probe_coord=probe_coord,
-                        probe_m_img=probe_m_img,
-                        coil_visible=coil_visible,
-                        main_coil=main_coil,
-                        coords=coords,
-                        m_imgs=m_imgs,
-                        tracts_payload=tracts_payload,
-                        trigger_on=trigger_on,
-                        enorm_data=enorm_data,
-                    )
+                if update_pose:
+                    self._last_pose_update = now
+                if render:
+                    self._last_render = now
+                if slice_render:
+                    self._last_slice_render = now
+                self._dispatch_pending = True
+                wx.CallAfter(
+                    self._dispatch_updates,
+                    update_pose=update_pose,
+                    render=render,
+                    slice_render=slice_render,
+                    coord=coord,
+                    probe_visible=probe_visible,
+                    head_visible=marker_visibilities[1],
+                    probe_coord=probe_coord,
+                    probe_m_img=probe_m_img,
+                    coil_visible=coil_visible,
+                    main_coil=main_coil,
+                    coords=coords,
+                    m_imgs=m_imgs,
+                    tracts_payload=tracts_payload,
+                    trigger_on=trigger_on,
+                    enorm_data=enorm_data,
+                )
 
             self.coord_queue.task_done()
 
@@ -389,6 +402,7 @@ class Navigation(metaclass=Singleton):
         self.ref_mode_id = const.DEFAULT_REF_MODE
 
         self.e_field_loaded = False
+        self.e_field_enabled = False
         self.plot_efield_vectors = False
         self.debug_efield_enorm = None
         self.e_field_revision = 0
@@ -642,6 +656,7 @@ class Navigation(metaclass=Singleton):
             return
         self.main_coil = coil_name
         self.coil_at_target = self._coils_at_target.get(coil_name, False)
+        self.MarkEfieldParametersChanged()
         Publisher.sendMessage("Main coil changed", coil_name=coil_name)
 
     def SetMainCoil(self, main_coil):
@@ -811,7 +826,6 @@ class Navigation(metaclass=Singleton):
                     tracker.tracker_id,
                     self.target,
                     icp,
-                    self.e_field_loaded,
                     self,
                     target_provider=target_provider,
                 )
@@ -866,16 +880,17 @@ class Navigation(metaclass=Singleton):
                         dti.ComputeTractsThread(self.trk_inp, queues, self.event, self.sleep_nav)
                     )
 
-            if self.e_field_loaded:
+            if self.e_field_enabled:
                 queues = [self.efield_queue, self.e_field_norms_queue, self.e_field_IDs_queue]
                 jobs_list.append(
-                    e_field.Visualize_E_field_Thread(
+                    e_field.EFieldCalculationThread(
                         queues,
                         self.event,
                         2 * self.sleep_nav,
                         self.neuronavigation_api,
                         self.debug_efield_enorm,
                         self.plot_efield_vectors,
+                        self,
                     )
                 )
 
@@ -922,15 +937,9 @@ class Navigation(metaclass=Singleton):
             self.tracts_queue.clear()
             self.tracts_queue.join()
 
-        if self.e_field_loaded:
-            self.efield_queue.clear()
-            self.efield_queue.join()
-
-            self.e_field_norms_queue.clear()
-            self.e_field_norms_queue.join()
-
-            self.e_field_IDs_queue.clear()
-            self.e_field_IDs_queue.join()
+        for queue in (self.efield_queue, self.e_field_norms_queue, self.e_field_IDs_queue):
+            queue.clear()
+            queue.join()
 
         vis_components = [
             self.serial_port_in_use,

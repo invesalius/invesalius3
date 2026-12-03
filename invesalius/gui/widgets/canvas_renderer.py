@@ -162,11 +162,13 @@ class CanvasRendererCTX:
         self.mapper.SetInputData(self._cv_image)
         self.mapper.SetColorWindow(255)
         self.mapper.SetColorLevel(128)
+        self.mapper.UseCustomExtentsOn()
 
         self.actor = vtkActor2D()
         self.actor.SetPosition(0, 0)
         self.actor.SetMapper(self.mapper)
         self.actor.GetProperty().SetOpacity(0.99)
+        self.actor.VisibilityOff()
 
         self.canvas_renderer.AddActor2D(self.actor)
 
@@ -416,6 +418,13 @@ class CanvasRendererCTX:
         evt.Skip()
 
     def OnPaint(self, evt: wx.Event, obj: Any) -> None:
+        if not self.draw_list:
+            # A transparent full-window image still costs a draw in VTK.
+            self.actor.VisibilityOff()
+            self._ordered_draw_list.clear()
+            self.modified = True
+            return
+
         size = self.canvas_renderer.GetSize()
         w, h = size
         ew, eh = self.evt_renderer.GetSize()
@@ -466,11 +475,22 @@ class CanvasRendererCTX:
 
         self.gc = None
 
+        visible = False
         if self._drawn:
             self.bitmap = self.image.ConvertToBitmap()
             self.bitmap.CopyToBuffer(self._array, wx.BitmapBufferFormat_RGBA)
-
-        self._cv_image.Modified()
+            alpha = self._array[:, :, 3]
+            visible_rows = np.flatnonzero(alpha.any(axis=1))
+            if visible_rows.size:
+                visible_columns = np.flatnonzero(alpha.any(axis=0))
+                left, right = int(visible_columns[0]), int(visible_columns[-1])
+                bottom, top = int(visible_rows[0]), int(visible_rows[-1])
+                # vtkImageMapper uploads the displayed region on every render.
+                self.mapper.SetCustomDisplayExtents((left, right, bottom, top))
+                self.actor.SetPosition(left, bottom)
+                self._cv_image.Modified()
+                visible = True
+        self.actor.SetVisibility(visible)
         self.modified = False
         self._drawn = False
 

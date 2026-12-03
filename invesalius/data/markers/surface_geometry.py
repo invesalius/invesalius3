@@ -1,6 +1,7 @@
 import numpy as np
 import vtk
 
+import invesalius.constants as const
 import invesalius.data.transformations as tr
 import invesalius.session as ses
 from invesalius.i18n import tr as _
@@ -18,18 +19,36 @@ class SurfaceGeometry(metaclass=Singleton):
         self.__bind_events()
 
         self.surfaces = []
+        self.map_actors = {}
 
     def __bind_events(self):
         Publisher.subscribe(self.LoadActor, "Load surface actor into viewer")
         Publisher.subscribe(self.OnCloseProject, "Close project data")
         Publisher.subscribe(self.RemoveSurface, "Remove surface actor from viewer")
         Publisher.subscribe(self.OnNavigationStatus, "Navigation status")
+        Publisher.subscribe(self.RegisterMapActor, "Register surface map actor")
 
     def OnNavigationStatus(self, nav_status, vis_status):
         self.is_navigating = nav_status
 
     def OnCloseProject(self):
         self.surfaces = []
+        self.map_actors.clear()
+
+    def RegisterMapActor(self, actor):
+        self.map_actors[actor] = actor.GetVisibility()
+
+    def GetSurfacePolyData(self, actor):
+        """Return the picked mesh without changing the anatomical surface registry."""
+        if actor is None:
+            return None
+        if actor in self.map_actors or any(
+            surface["original"]["actor"] == actor for surface in self.surfaces
+        ):
+            mapper = actor.GetMapper()
+            mapper.Update()
+            return mapper.GetInput()
+        return None
 
     def PrecalculateSurfaceData(self, actor):
         mapper = actor.GetMapper()
@@ -94,6 +113,7 @@ class SurfaceGeometry(metaclass=Singleton):
         """
         Removes a surface by its actor from internal storage.
         """
+        self.map_actors.pop(actor, None)
         for index, surface in enumerate(self.surfaces):
             if surface["original"]["actor"] == actor:
                 self.surfaces.pop(index)
@@ -224,9 +244,11 @@ class SurfaceGeometry(metaclass=Singleton):
         This is useful, e.g., when we want to pick a marker without any of the surfaces getting in the way.
         """
         for surface in self.surfaces:
-            # Only the original actor is used for visualization, so we only need to hide that one.
             actor = surface["original"]["actor"]
             surface["visible"] = actor.GetVisibility()
+            actor.VisibilityOff()
+        for actor in self.map_actors:
+            self.map_actors[actor] = actor.GetVisibility()
             actor.VisibilityOff()
 
     def ShowAllSurfaces(self):
@@ -235,9 +257,10 @@ class SurfaceGeometry(metaclass=Singleton):
         HideAllSurfaces was called.
         """
         for surface in self.surfaces:
-            # Only the original actor is used for visualization, so we only need to show that one.
             actor = surface["original"]["actor"]
             visible = surface["visible"] if "visible" in surface else True
+            actor.SetVisibility(visible)
+        for actor, visible in self.map_actors.items():
             actor.SetVisibility(visible)
 
     def GetSurfaceCenter(self, actor):
@@ -286,13 +309,17 @@ class SurfaceGeometry(metaclass=Singleton):
         highest_z = max([points.GetPoint(i)[2] for i in range(points.GetNumberOfPoints())])
         return highest_z
 
-    def GetSmoothedScalpSurface(self):
-        from invesalius.gui import dialogs
-
+    def GetSmoothedScalpSurface(self, create=True):
         # Retrieve the surface with the highest z-coordinate.
         valid_surfaces = [
             surface for surface in self.surfaces if self._HasUsableGeometry(surface["original"])
         ]
+        if ses.Session().GetConfig("mode") == const.MODE_NAVIGATOR:
+            valid_surfaces = [
+                surface
+                for surface in valid_surfaces
+                if surface["surface"] is None or surface["surface"].frozen_map is None
+            ]
         if not valid_surfaces:
             return None
 
@@ -300,6 +327,10 @@ class SurfaceGeometry(metaclass=Singleton):
         highest_surface = max(valid_surfaces, key=lambda surface: surface["original"]["highest_z"])
 
         if highest_surface["smoothed"] is None:
+            if not create:
+                return None
+            from invesalius.gui import dialogs
+
             resume_navigation = self.is_navigating
             if resume_navigation:
                 Publisher.sendMessage("Stop navigation")
@@ -344,8 +375,6 @@ class SurfaceGeometry(metaclass=Singleton):
             raise RuntimeError(_("Create a 3D scalp surface before projecting onto it."))
 
         polydata = surface["polydata"]
-        normals = surface["normals"]
-        point_locator = surface["point_locator"]
         point = np.asarray(point, dtype=float)
         if point.shape != (3,) or not np.all(np.isfinite(point)):
             raise RuntimeError(_("Coordinates must contain only finite numbers."))
@@ -360,18 +389,77 @@ class SurfaceGeometry(metaclass=Singleton):
         if not 0 <= cell_id.get() < polydata.GetNumberOfCells():
             raise RuntimeError(_("The scalp surface does not contain usable geometry."))
 
+        return tuple(closest_point), self._GetSurfaceNormal(
+            surface, closest_point, cell_id.get(), smooth_radius
+        )
+
+    def GetOuterPointOnScalp(self, point, smooth_radius=0.0, create_surface=True):
+        """Project radially onto the first scalp face encountered from outside."""
+        point = np.asarray(point, dtype=float)
+        if point.shape != (3,) or not np.all(np.isfinite(point)):
+            raise RuntimeError(_("Coordinates must contain only finite numbers."))
+
+        surface = self.GetSmoothedScalpSurface(create=create_surface)
+        if surface is None:
+            raise RuntimeError(_("Create a 3D scalp surface before projecting onto it."))
+
+        polydata = surface["polydata"]
+        center = np.asarray(polydata.GetCenter())
+        direction = point - center
+        length = np.linalg.norm(direction)
+        if not np.isfinite(length) or length < 1e-10:
+            raise RuntimeError(_("Cannot project a point at the center of the scalp surface."))
+        direction /= length
+        bounds = np.asarray(polydata.GetBounds()).reshape(3, 2)
+        # The bounding-box diagonal puts the ray origin outside every face of the mesh.
+        ray_start = center + direction * (np.linalg.norm(bounds[:, 1] - bounds[:, 0]) + 1.0)
+        intersections = vtk.vtkPoints()
+        intersections.SetDataTypeToDouble()
+        cell_ids = vtk.vtkIdList()
+        # shortcut: rays can cross mesh openings, repair the projection mesh if inner faces are hit.
+        hit = surface["cell_locator"].IntersectWithLine(
+            ray_start, center, 1e-6, intersections, cell_ids, vtk.vtkGenericCell()
+        )
+        if not hit or intersections.GetNumberOfPoints() == 0:
+            raise RuntimeError(_("Cannot project the electrode onto the outer scalp surface."))
+
+        # The single-hit locator can return an inner intersection in VTK 9.3.
+        first_hit = min(
+            range(intersections.GetNumberOfPoints()),
+            key=lambda index: np.linalg.norm(np.asarray(intersections.GetPoint(index)) - ray_start),
+        )
+        projected_point = intersections.GetPoint(first_hit)
+        normal = np.asarray(
+            self._GetSurfaceNormal(
+                surface, projected_point, cell_ids.GetId(first_hit), smooth_radius
+            )
+        )
+        if np.dot(normal, direction) < 0:
+            normal *= -1
+        return tuple(projected_point), tuple(normal)
+
+    @staticmethod
+    def _GetSurfaceNormal(surface, point, cell_id, smooth_radius):
+        polydata = surface["polydata"]
+        point_locator = surface["point_locator"]
+        normals = surface["normals"]
         normal_data = normals.GetPointData().GetNormals()
         if normal_data is None:
             raise RuntimeError(_("The scalp surface does not contain usable normals."))
 
         # Interpolate normals at the actual point on the cell, not at a nearby vertex.
-        cell = polydata.GetCell(cell_id.get())
+        cell = polydata.GetCell(cell_id)
         weights = [0.0] * cell.GetNumberOfPoints()
         evaluation = cell.EvaluatePosition(
-            closest_point, [0.0, 0.0, 0.0], sub_id, [0.0, 0.0, 0.0], distance_squared, weights
+            point,
+            [0.0, 0.0, 0.0],
+            vtk.reference(0),
+            [0.0, 0.0, 0.0],
+            vtk.reference(0.0),
+            weights,
         )
         if evaluation < 0:
-            closest_point_id = point_locator.FindClosestPoint(closest_point)
+            closest_point_id = point_locator.FindClosestPoint(point)
             closest_normal = np.asarray(normal_data.GetTuple(closest_point_id), dtype=float)
         else:
             closest_normal = np.sum(
@@ -385,7 +473,7 @@ class SurfaceGeometry(metaclass=Singleton):
 
         if smooth_radius > 0:
             nearby_ids = vtk.vtkIdList()
-            point_locator.FindPointsWithinRadius(smooth_radius, closest_point, nearby_ids)
+            point_locator.FindPointsWithinRadius(smooth_radius, point, nearby_ids)
             if nearby_ids.GetNumberOfIds() > 0:
                 closest_normal = np.mean(
                     [
@@ -403,7 +491,7 @@ class SurfaceGeometry(metaclass=Singleton):
             raise RuntimeError(_("The scalp surface does not contain usable normals."))
         closest_normal /= normal_length
 
-        return tuple(closest_point), tuple(closest_normal)
+        return tuple(closest_normal)
 
     @staticmethod
     def _HasUsableGeometry(surface):
