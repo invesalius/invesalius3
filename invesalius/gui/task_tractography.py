@@ -86,6 +86,7 @@ class InnerTaskPanel(wx.Panel):
         self.affine = np.identity(4)
         self.affine_vtk = None
         self.trekker = None
+        self.n_threads = None
         self.n_tracts = const.N_TRACTS
         self.view_tracts = False
         self.seed_offset = const.SEED_OFFSET
@@ -326,14 +327,16 @@ class InnerTaskPanel(wx.Panel):
         print("Import Complete")
         if trekker is not None:
             self.trekker = trekker.result()
-            self.trekker, n_threads = dti.set_trekker_parameters(self.trekker, self.trekker_cfg)
+            self.trekker, self.n_threads = dti.set_trekker_parameters(
+                self.trekker, self.trekker_cfg
+            )
 
             self.checktracts.Enable(True)
             self.checktracts.SetValue(True)
             self.view_tracts = True
 
             Publisher.sendMessage("Update Trekker object", data=self.trekker)
-            Publisher.sendMessage("Update number of threads", data=n_threads)
+            Publisher.sendMessage("Update number of threads", data=self.n_threads)
             Publisher.sendMessage("Update tracts visualization", data=1)
             Publisher.sendMessage("Update status text in GUI", label=_("Trekker initialized"))
             self.tp.running = False
@@ -417,11 +420,11 @@ class InnerTaskPanel(wx.Panel):
                     self.trekker_cfg = json.load(json_file)
                 assert all(name in self.trekker_cfg for name in const.TREKKER_CONFIG)
                 if self.trekker:
-                    self.trekker, n_threads = dti.set_trekker_parameters(
+                    self.trekker, self.n_threads = dti.set_trekker_parameters(
                         self.trekker, self.trekker_cfg
                     )
                     Publisher.sendMessage("Update Trekker object", data=self.trekker)
-                    Publisher.sendMessage("Update number of threads", data=n_threads)
+                    Publisher.sendMessage("Update number of threads", data=self.n_threads)
 
                 Publisher.sendMessage("Update status text in GUI", label=_("Trekker config loaded"))
 
@@ -448,7 +451,12 @@ class InnerTaskPanel(wx.Panel):
             coord_flip = list(position[:3])
             coord_flip[1] = -coord_flip[1]
             dti.compute_and_visualize_tracts(
-                self.trekker, coord_flip, self.affine, self.affine_vtk, self.n_tracts
+                self.trekker,
+                coord_flip,
+                self.affine,
+                self.affine_vtk,
+                self.n_tracts,
+                self.n_threads,
             )
 
     def OnCloseProject(self):

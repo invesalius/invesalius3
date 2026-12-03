@@ -213,7 +213,7 @@ def compute_tracts(trk_list, n_tract=0, alpha=255):
     return branch
 
 
-def compute_and_visualize_tracts(trekker, position, affine, affine_vtk, n_tracts_max):
+def compute_and_visualize_tracts(trekker, position, affine, affine_vtk, n_tracts_max, n_threads):
     """Compute tractograms using the Trekker library.
 
     :param trekker: Trekker library instance
@@ -226,6 +226,8 @@ def compute_and_visualize_tracts(trekker, position, affine, affine_vtk, n_tracts
     :type affine_vtk: vtkMatrix4x4
     :param n_tracts_max: maximum number of tracts to compute
     :type n_tracts_max: int
+    :param n_threads: configured Trekker worker count and seed batch size
+    :type n_threads: int
     """
 
     # root = vtk.vtkMultiBlockDataSet()
@@ -236,7 +238,6 @@ def compute_and_visualize_tracts(trekker, position, affine, affine_vtk, n_tracts
     seed_trk = img_utils.convert_world_to_voxel(position, affine)
     bundle = vtkMultiBlockDataSet()
     n_branches, n_tracts, count_loop = 0, 0, 0
-    n_threads = 2 * const.N_CPU - 1
 
     while n_tracts < n_tracts_max:
         n_param = 1 + (count_loop % 10)
@@ -319,7 +320,7 @@ class ComputeTractsThread(threading.Thread):
             img_shift,
         ) = self.inp
         # n_threads = n_tracts_total
-        n_threads = max(1, int(n_threads / 4))
+        n_threads = max(1, n_threads)
         stability = _TractographyStability()
         bundle = None
         n_branches, n_tracts = 0, 0
@@ -369,10 +370,7 @@ class ComputeTractsThread(threading.Thread):
                 # seed_trk = np.array([[27.53, -77.37, 46.42]])
                 # print("Seed: {}".format(seed))
 
-                # set the seeds for trekker, one seed is repeated n_threads times
-                # trekker has internal multiprocessing approach done in C. Here the number of available threads is give,
-                # but in case a large number of tracts is requested, it will compute all in parallel automatically
-                # for a more fluent navigation, better to compute the maximum number the computer handles
+                # Match the seed batch to the configured native worker budget.
                 seed_coordinates = prepare_seed_coordinates(np.repeat(seed_trk, n_threads, axis=0))
                 if seed_coordinates is None:
                     self.coord_tracts_queue.task_done()
@@ -383,7 +381,7 @@ class ComputeTractsThread(threading.Thread):
                 # run the trekker, this is the slowest line of code, be careful to just use once!
                 trk_list = trekker.run()
 
-                if len(trk_list) > 2:
+                if len(trk_list):
                     branch = compute_tracts(trk_list, n_tract=0, alpha=255)
                     # Completed branches are immutable and can be shared with the renderer.
                     updated_bundle = vtkMultiBlockDataSet()
@@ -551,17 +549,15 @@ class ComputeTractsACTThread(threading.Thread):
                     ]
                     # find all samples in the white matter
                     labs_id = np.where(labs == 1)
-                    # Trekker has internal multiprocessing approach done in C. Here the number of available threads - 1
-                    # is given, but in case a large number of tracts is requested, it will compute all in parallel
-                    # automatically for a more fluent navigation, better to compute the maximum number the computer can
-                    # handle otherwise gets too slow for the multithreading in Python
+                    # Match the seed batch to the configured native worker budget.
                     seed_trk_r_inv_sampled = seed_trk_r_inv[:, labs_id[0][:n_threads]]
 
                 except IndexError:
                     # same as on the grid offset above, if the coil is too far from the mri volume the array indices
                     # are beyond the mri boundaries
                     # in this case use the grid center instead of the spherical samples
-                    seed_trk_r_inv_sampled = coord_offset_w.copy()
+                    # shortcut: fallback samples only the center, use ACT geometry for spatial sampling.
+                    seed_trk_r_inv_sampled = np.repeat(coord_offset_w, max(1, n_threads), axis=1)
 
                 # convert to the world coordinate system for trekker
                 seed_trk_r_world_sampled = np.linalg.inv(affine) @ seed_trk_r_inv_sampled
@@ -654,13 +650,11 @@ def set_trekker_parameters(trekker, params):
     # trekker.useBestAtInit(params['use_best_init'])
     # trekker.initMaxEstTrials(params['init_max_est_trials'])
 
-    # check number if number of cores is valid in configuration file,
-    # otherwise use the maximum number of threads which is usually 2*N_CPUS
-    n_threads = 2 * const.N_CPU - 1
-    if isinstance((params["numb_threads"]), int) and params["numb_threads"] <= (
-        2 * const.N_CPU - 1
-    ):
-        n_threads = params["numb_threads"]
+    # Reserve CPU capacity for tracking, VTK and the GUI.
+    thread_limit = max(1, const.N_CPU // 2)
+    n_threads = params["numb_threads"]
+    if not isinstance(n_threads, int) or not 1 <= n_threads <= thread_limit:
+        n_threads = thread_limit
 
     trekker.numberOfThreads(n_threads)
     # print("Trekker config updated: n_threads, {}; seed_max, {}".format(n_threads, params['seed_max']))
