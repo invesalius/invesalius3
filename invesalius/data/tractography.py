@@ -138,6 +138,16 @@ def _publish_tracts(output_queue, payload):
         output_queue.put_nowait(payload)
 
 
+def _append_branch(bundle, branch):
+    # Share completed branches without changing bundles already sent to the renderer.
+    updated_bundle = vtkMultiBlockDataSet()
+    n_branches = 0 if bundle is None else bundle.GetNumberOfBlocks()
+    for block_id in range(n_branches):
+        updated_bundle.SetBlock(block_id, bundle.GetBlock(block_id))
+    updated_bundle.SetBlock(n_branches, branch)
+    return updated_bundle
+
+
 def compute_directions(trk_n, alpha=255):
     """Compute direction of a single tract in each point and return as an RGBA color
 
@@ -362,7 +372,7 @@ class ComputeTractsThread(threading.Thread):
         n_threads = max(1, n_threads)
         stability = _TractographyStability()
         bundle = None
-        n_branches, n_tracts = 0, 0
+        n_tracts = 0
 
         # Compute the tracts
         # print('ComputeTractsThread: event {}'.format(self.event.is_set()))
@@ -374,7 +384,7 @@ class ComputeTractsThread(threading.Thread):
                 m_img_flip, coil_pose = self.coord_tracts_queue.get_nowait()
                 if not stability.update(m_img_flip, coil_pose):
                     bundle = None
-                    n_branches, n_tracts = 0, 0
+                    n_tracts = 0
                     _publish_tracts(self.tracts_queue, (None, affine_vtk, None, None))
                     self.coord_tracts_queue.task_done()
                     time.sleep(self.sle)
@@ -422,14 +432,8 @@ class ComputeTractsThread(threading.Thread):
 
                 if len(trk_list):
                     branch = compute_tracts(trk_list, n_tract=0, alpha=255)
-                    # Completed branches are immutable and can be shared with the renderer.
-                    updated_bundle = vtkMultiBlockDataSet()
-                    for block_id in range(n_branches):
-                        updated_bundle.SetBlock(block_id, bundle.GetBlock(block_id))
-                    updated_bundle.SetBlock(n_branches, branch)
-                    bundle = updated_bundle
+                    bundle = _append_branch(bundle, branch)
                     n_tracts += branch.GetNumberOfBlocks()
-                    n_branches += 1
 
                 coord_offset_w = np.linalg.inv(affine) @ coord_offset_w
                 coord_offset_w = np.squeeze(coord_offset_w.T[:, :3])
@@ -508,7 +512,7 @@ class ComputeTractsACTThread(threading.Thread):
 
         inv_affine = np.linalg.inv(affine)
         stability = _TractographyStability()
-        n_branches, n_tracts, count_loop = 0, 0, 0
+        n_tracts, count_loop = 0, 0
         bundle = None
 
         # TODO: Try a denser and bigger grid, because it's just a matrix multiplication
@@ -530,7 +534,7 @@ class ComputeTractsACTThread(threading.Thread):
                 m_img_flip, coil_pose = self.coord_tracts_queue.get_nowait()
                 if not stability.update(m_img_flip, coil_pose):
                     bundle = None
-                    n_branches, n_tracts, count_loop = 0, 0, 0
+                    n_tracts, count_loop = 0, 0
                     _publish_tracts(self.tracts_queue, (None, affine_vtk, None, None))
                     self.coord_tracts_queue.task_done()
                     time.sleep(self.sleep_thread)
@@ -601,13 +605,7 @@ class ComputeTractsACTThread(threading.Thread):
                 if len(trk_list):
                     branch = compute_tracts(trk_list, n_tract=0, alpha=alpha)
                     n_tracts += branch.GetNumberOfBlocks()
-                    # Completed branches are immutable and can be shared with the renderer.
-                    updated_bundle = vtkMultiBlockDataSet()
-                    for block_id in range(n_branches):
-                        updated_bundle.SetBlock(block_id, bundle.GetBlock(block_id))
-                    updated_bundle.SetBlock(n_branches, branch)
-                    bundle = updated_bundle
-                    n_branches += 1
+                    bundle = _append_branch(bundle, branch)
 
                 # keep adding to the number of loops even if the tracts were not find
                 # this will keep the minFODamp changing and new seed coordinates being tried which would allow
