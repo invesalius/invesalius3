@@ -181,6 +181,8 @@ class UpdateNavigationScene(threading.Thread):
     ):
         started_at = time.monotonic()
         try:
+            if self.event.is_set():
+                return
             if (
                 self.view_tracts
                 and self.navigation.e_field_loaded
@@ -193,17 +195,7 @@ class UpdateNavigationScene(threading.Thread):
                     current_revision=self.navigation.e_field_revision,
                 )
             if tracts_payload is not None:
-                bundle, affine_vtk, coord_offset, coord_offset_w = tracts_payload
-                Publisher.sendMessage("Remove tracts", coil_name=main_coil)
-                if bundle is not None:
-                    Publisher.sendMessage(
-                        "Update tracts",
-                        coil_name=main_coil,
-                        root=bundle,
-                        affine_vtk=affine_vtk,
-                        coord_offset=coord_offset,
-                        coord_offset_w=coord_offset_w,
-                    )
+                self.navigation.UpdateTracts(main_coil, tracts_payload)
 
             if trigger_on:
                 Publisher.sendMessage("Create marker", marker_type=MarkerType.COIL_POSE)
@@ -406,6 +398,7 @@ class Navigation(metaclass=Singleton):
         self.e_field_revision = 0
 
         # Tractography parameters
+        self._last_tracts = None
         self.trk_inp = None
         self.trekker = None
         self.n_threads = None
@@ -645,6 +638,7 @@ class Navigation(metaclass=Singleton):
     def StartNavigation(self, tracker, icp):
         # Publish new transformations only after all selected coils are prepared.
         self.obj_datas = {}
+        self._last_tracts = None
 
         # initialize jobs list
         jobs_list = []
@@ -815,6 +809,20 @@ class Navigation(metaclass=Singleton):
 
             self.pedal_connector.add_callback("navigation", self.PedalStateChanged)
 
+    def UpdateTracts(self, coil_name, payload):
+        bundle, affine_vtk, coord_offset, coord_offset_w = payload
+        Publisher.sendMessage("Remove tracts", coil_name=coil_name)
+        if bundle is not None:
+            self._last_tracts = coil_name, payload
+            Publisher.sendMessage(
+                "Update tracts",
+                coil_name=coil_name,
+                root=bundle,
+                affine_vtk=affine_vtk,
+                coord_offset=coord_offset,
+                coord_offset_w=coord_offset_w,
+            )
+
     def StopNavigation(self):
         # Prevent target updates from using transformations from a previous navigation.
         self.obj_datas = {}
@@ -842,6 +850,10 @@ class Navigation(metaclass=Singleton):
         for queue in (self.efield_queue, self.e_field_norms_queue, self.e_field_IDs_queue):
             queue.clear()
             queue.join()
+
+        if self.view_tracts and self._last_tracts is not None:
+            self.UpdateTracts(*self._last_tracts)
+        self._last_tracts = None
 
         vis_components = [
             self.serial_port_in_use,

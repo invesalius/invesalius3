@@ -1986,6 +1986,7 @@ class NavigationPanel(wx.Panel):
             self.GetParent().Fit()
 
     def OnCloseProject(self):
+        self.navigation.StopNavigation()
         self.tracker.ResetTrackerFiducials()
         self.image.ResetImageFiducials()
 
@@ -1996,7 +1997,6 @@ class NavigationPanel(wx.Panel):
         Publisher.sendMessage("Disable style", style=const.SLICE_STATE_CROSS)
         # TODO: Reset camera initial focus
         Publisher.sendMessage("Reset cam clipping range")
-        self.navigation.StopNavigation()
         self.navigation.__init__(
             pedal_connector=self.pedal_connector, neuronavigation_api=self.neuronavigation_api
         )
