@@ -297,6 +297,7 @@ class InnerTaskPanel(wx.Panel):
             self.trekker.clearPathwayRules()
             raise
         self.act_enabled = enabled
+        Publisher.sendMessage("Update ACT data", data=self.act_seed_filter)
 
     def UpdateNavigationStatus(self, nav_status, vis_status):
         self.nav_status = nav_status
@@ -426,7 +427,6 @@ class InnerTaskPanel(wx.Panel):
                     del self.tp
                     self.checkACT.Enable(True)
                     self.checkACT.SetValue(True)
-                    Publisher.sendMessage("Update ACT data", data=self.act_seed_filter)
                     Publisher.sendMessage("Enable ACT", data=True)
                     Publisher.sendMessage(
                         "Update status text in GUI", label=_("Trekker ACT loaded")
