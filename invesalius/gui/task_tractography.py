@@ -56,7 +56,6 @@ import wx.lib.masked.numctrl
 import invesalius.constants as const
 import invesalius.data.slice_ as sl
 import invesalius.data.tractography as dti
-import invesalius.data.vtk_utils as vtk_utils
 import invesalius.gui.dialogs as dlg
 import invesalius.utils as utils
 from invesalius.i18n import tr as _
@@ -318,7 +317,7 @@ class InnerTaskPanel(wx.Panel):
 
         if not self.affine_vtk:
             slic = sl.Slice()
-            self.affine, self.affine_vtk, img_shift = slic.get_world_to_invesalius_vtk_affine()
+            self.affine, self.affine_vtk = slic.get_world_to_invesalius_vtk_affine()[:2]
 
         if filename:
             Publisher.sendMessage("Update status text in GUI", label=_("Busy"))
@@ -385,75 +384,66 @@ class InnerTaskPanel(wx.Panel):
         if self.nav_status:
             wx.MessageBox(_("Stop navigation before changing ACT."), _("InVesalius 3"))
             return
-        if self.trekker:
-            Publisher.sendMessage("Begin busy cursor")
-            filename = dlg.ShowImportOtherFilesDialog(
-                const.ID_NIFTI_IMPORT, msg=_("Import anatomical labels")
-            )
-            filename = utils.decode(filename, const.FS_ENCODE)
+        if not self.trekker:
+            wx.MessageBox(_("Load FOD image before the ACT."), _("InVesalius 3"))
+            return
 
+        filename = dlg.ShowImportOtherFilesDialog(
+            const.ID_NIFTI_IMPORT, msg=_("Import anatomical labels")
+        )
+        filename = utils.decode(filename, const.FS_ENCODE)
+        if not filename:
+            return
+
+        Publisher.sendMessage("Begin busy cursor")
+        try:
             if not self.affine_vtk:
                 slic = sl.Slice()
-                self.affine, self.affine_vtk, img_shift = slic.get_world_to_invesalius_vtk_affine()
+                self.affine, self.affine_vtk = slic.get_world_to_invesalius_vtk_affine()[:2]
 
+            t_init = time.time()
+            msg = "Setting up ACT..."
+            self.tp = dlg.TractographyProgressWindow(msg)
             try:
-                t_init = time.time()
-                msg = "Setting up ACT..."
-                self.tp = dlg.TractographyProgressWindow(msg)
-
                 Publisher.sendMessage("Update status text in GUI", label=_("Busy"))
-                if filename:
-                    with ThreadPoolExecutor(max_workers=multiprocessing.cpu_count()) as exec:
-                        futures = [
-                            exec.submit(self.UpdateDialog, msg),
-                            exec.submit(self.ACTLoading, filename),
-                        ]
-                        done, not_done = wait(futures, return_when=FIRST_COMPLETED)
-                        self.tp.running = False
-                        act_seed_filter = futures[1].result()
-
-                    self.act_seed_filter = act_seed_filter
-                    self.act_filename = filename
-                    self.SetACTEnabled(True)
-
-                    t_end = time.time()
-                    print(f"Elapsed time - {t_end - t_init}")
-                    self.tp.Close()
-                    if self.tp.error:
-                        dlgg = GMD.GenericMessageDialog(
-                            None, self.tp.error, "Exception!", wx.OK | wx.ICON_ERROR
-                        )
-                        dlgg.ShowModal()
-                    del self.tp
-                    self.checkACT.Enable(True)
-                    self.checkACT.SetValue(True)
-                    Publisher.sendMessage("Enable ACT", data=True)
-                    Publisher.sendMessage(
-                        "Update status text in GUI", label=_("Trekker ACT loaded")
-                    )
-                    wx.MessageBox(_("ACT Import successful"), _("InVesalius 3"))
-            except Exception as error:
-                if hasattr(self, "tp"):
+                with ThreadPoolExecutor(max_workers=2) as exec:
+                    futures = [
+                        exec.submit(self.UpdateDialog, msg),
+                        exec.submit(self.ACTLoading, filename),
+                    ]
+                    wait(futures, return_when=FIRST_COMPLETED)
                     self.tp.running = False
-                    self.tp.Close()
-                    del self.tp
-                Publisher.sendMessage(
-                    "Update status text in GUI", label=_("ACT initialization failed.")
-                )
-                self.checkACT.SetValue(self.act_enabled)
-                Publisher.sendMessage("Enable ACT", data=self.act_enabled)
-                with dlg.ErrorMessageBox(
-                    wx.GetApp().GetTopWindow(), _("Unable to load ACT"), str(error)
-                ) as dialog:
-                    dialog.ShowModal()
+                    act_seed_filter = futures[1].result()
+                if self.tp.error:
+                    raise RuntimeError(self.tp.error)
             finally:
-                if hasattr(self, "tp"):
-                    self.tp.running = False
-                    self.tp.Close()
-                    del self.tp
-                Publisher.sendMessage("End busy cursor")
-        else:
-            wx.MessageBox(_("Load FOD image before the ACT."), _("InVesalius 3"))
+                self.tp.running = False
+                self.tp.Close()
+                del self.tp
+
+            self.act_seed_filter = act_seed_filter
+            self.act_filename = filename
+            self.SetACTEnabled(True)
+
+            t_end = time.time()
+            print(f"Elapsed time - {t_end - t_init}")
+            self.checkACT.Enable(True)
+            self.checkACT.SetValue(True)
+            Publisher.sendMessage("Enable ACT", data=True)
+            Publisher.sendMessage("Update status text in GUI", label=_("Trekker ACT loaded"))
+            wx.MessageBox(_("ACT Import successful"), _("InVesalius 3"))
+        except Exception as error:
+            Publisher.sendMessage(
+                "Update status text in GUI", label=_("ACT initialization failed.")
+            )
+            self.checkACT.SetValue(self.act_enabled)
+            Publisher.sendMessage("Enable ACT", data=self.act_enabled)
+            with dlg.ErrorMessageBox(
+                wx.GetApp().GetTopWindow(), _("Unable to load ACT"), str(error)
+            ) as dialog:
+                dialog.ShowModal()
+        finally:
+            Publisher.sendMessage("End busy cursor")
 
     def ACTLoading(self, filename):
         # Trekker 0.9 on Windows exits the process when its NIfTI reader receives gzip.

@@ -757,7 +757,7 @@ class Navigation(metaclass=Singleton):
             if self.view_tracts:
                 # initialize Trekker parameters
                 slic = sl.Slice()
-                affine, affine_vtk, img_shift = slic.get_world_to_invesalius_vtk_affine()
+                affine, affine_vtk = slic.get_world_to_invesalius_vtk_affine()[:2]
 
                 Publisher.sendMessage("Update marker offset state", create=True)
 
@@ -770,7 +770,6 @@ class Navigation(metaclass=Singleton):
                     self.n_threads,
                     self.act_data,
                     affine_vtk,
-                    img_shift,
                 )
                 # print("Appending the tract computation thread!")
                 queues = [self.coord_tracts_queue, self.tracts_queue]

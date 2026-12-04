@@ -336,7 +336,8 @@ class ComputeTractsThread(threading.Thread):
 
         Sleep function in run method is used to avoid blocking GUI and more fluent, real-time navigation
 
-        :param inp: List of inputs: trekker instance, affine numpy array, seed_offset, seed_radius, n_threads
+        :param inp: List of inputs: trekker instance, affine numpy array, seed offset, total number of tracts,
+         seed radius, number of threads, ACT seed filter, affine vtk matrix
         :type inp: list
         :param queues: Queue list with coord_tracts_queue (seed and coil pose pairs) and
          tracts_queue (Queue instance that manage the tracts to be visualized)
@@ -366,7 +367,6 @@ class ComputeTractsThread(threading.Thread):
             n_threads,
             act_data,
             affine_vtk,
-            img_shift,
         ) = self.inp
         # n_threads = n_tracts_total
         n_threads = max(1, n_threads)
@@ -478,8 +478,7 @@ class ComputeTractsACTThread(threading.Thread):
         Sleep function in run method is used to avoid blocking GUI and more fluent, real-time navigation
 
         :param input_list: List of inputs: trekker instance, affine numpy array, seed offset, total number of tracts,
-         seed radius, number of threads in computer, ACT seed filter, affine vtk matrix,
-          image shift for vtk to mri transformation
+         seed radius, number of threads in computer, ACT seed filter, affine vtk matrix
         :type input_list: list
         :param queues: Queue list with coord_tracts_queue (seed and coil pose pairs) and
          tracts_queue (Queue instance that manage the tracts to be visualized)
@@ -507,7 +506,6 @@ class ComputeTractsACTThread(threading.Thread):
             n_threads,
             act_data,
             affine_vtk,
-            img_shift,
         ) = self.input_list
 
         inv_affine = np.linalg.inv(affine)
