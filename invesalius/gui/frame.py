@@ -1451,6 +1451,7 @@ class MenuBar(wx.MenuBar):
             const.ID_PROJECT_PROPERTIES,
             const.ID_PROJECT_CLOSE,
             const.ID_REORIENT_IMG,
+            const.ID_IMAGE_FILTER,
             const.ID_FLOODFILL_MASK,
             const.ID_FILL_HOLE_AUTO,
             const.ID_REMOVE_MASK_PART,
