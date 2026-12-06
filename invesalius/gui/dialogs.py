@@ -8325,6 +8325,7 @@ class ImageFilterDialog(wx.Dialog):
 
         # Buttons
         self.btn_apply = wx.Button(self, wx.ID_APPLY, _("Apply"))
+        self.btn_apply.Disable()
         self.btn_close = wx.Button(self, wx.ID_CLOSE, _("Close"))
 
         # Layout
@@ -8374,6 +8375,7 @@ class ImageFilterDialog(wx.Dialog):
 
         Publisher.subscribe(self._on_filter_done, "Image filter done")
         Publisher.subscribe(self._on_update_combobox, "Update image filter combobox")
+        Publisher.subscribe(self._on_close_project, "Close project data")
 
         # Request initial list of image labels to populate the cb_volume
         wx.CallAfter(Publisher.sendMessage, "Get image labels")
@@ -8383,6 +8385,12 @@ class ImageFilterDialog(wx.Dialog):
         self.cb_volume.AppendItems(labels)
         if 0 <= active_idx < len(labels):
             self.cb_volume.SetSelection(active_idx)
+        self.btn_apply.Enable(bool(labels))
+
+    def _on_close_project(self):
+        self.cb_volume.Clear()
+        self.btn_apply.SetLabel(_("Apply"))
+        self.btn_apply.Disable()
 
     def _on_select_volume(self, evt):
         idx = self.cb_volume.GetSelection()
@@ -8456,7 +8464,7 @@ class ImageFilterDialog(wx.Dialog):
     def _on_filter_done(self):
         if self.btn_apply:
             self.btn_apply.SetLabel(_("Apply"))
-            self.btn_apply.Enable()
+            self.btn_apply.Enable(self.cb_volume.GetCount() > 0)
         # Refresh volume list in case a new filtered version was created
         wx.CallAfter(Publisher.sendMessage, "Get image labels")
 
@@ -8464,6 +8472,7 @@ class ImageFilterDialog(wx.Dialog):
         try:
             Publisher.unsubscribe(self._on_filter_done, "Image filter done")
             Publisher.unsubscribe(self._on_update_combobox, "Update image filter combobox")
+            Publisher.unsubscribe(self._on_close_project, "Close project data")
         except Exception:
             pass
         evt.Skip()
