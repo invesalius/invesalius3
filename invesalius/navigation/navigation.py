@@ -666,6 +666,7 @@ class Navigation(metaclass=Singleton):
         # Send the polydata of the main coil to the connection
         polydata = pu.LoadPolydata(self.coil_registrations[main_coil]["path"])
         self.neuronavigation_api.update_coil_mesh(polydata)
+        Publisher.sendMessage("Update option main coil", done=True)
 
     def SetReferenceMode(self, value):
         self.ref_mode_id = value

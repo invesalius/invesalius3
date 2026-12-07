@@ -218,6 +218,12 @@ class MarkersControl(metaclass=Singleton):
         for marker in self.list:
             if marker.is_target and marker is not target:
                 self.UnsetTarget(marker.marker_id)
+        if (
+            target is not None
+            and target.coil_name in self.navigation.coil_registrations
+            and target.coil_name != self.navigation.main_coil
+        ):
+            self.SetTarget(target.marker_id)
 
     def OnRequestCoilTarget(self, coil_name):
         if coil_name is None:
@@ -252,7 +258,12 @@ class MarkersControl(metaclass=Singleton):
             and (not self.navigation.dual_navigation or m.coil_name == coil_name)
         ]
 
-        if check_for_previous and marker.is_target and not previous_targets:
+        if (
+            check_for_previous
+            and marker.is_target
+            and not previous_targets
+            and (self.navigation.dual_navigation or coil_name == self.navigation.main_coil)
+        ):
             return
 
         # Validate first, then update all markers before notifying consumers.
@@ -267,6 +278,13 @@ class MarkersControl(metaclass=Singleton):
         marker._set_target_coil(coil_name)
         marker.is_target = True
         self.navigation.ResetCoilAtTarget(coil_name)
+        # The single navigation scene must follow the coil assigned to its target.
+        if (
+            not self.navigation.dual_navigation
+            and coil_name != self.navigation.main_coil
+            and coil_name in self.navigation.coil_registrations
+        ):
+            self.navigation.SetMainCoil(coil_name)
         if coil_name == self.navigation.main_coil:
             self.navigation.SetTarget(marker)
 
