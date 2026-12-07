@@ -35,6 +35,9 @@ class MarkersControl(metaclass=Singleton):
         self.navigation = navigation
         self.transformator = MarkerTransformator()
 
+        Publisher.subscribe(self.UnsetTargetWhenDisabled, "Track object")
+        Publisher.subscribe(self.UnsetTargetWhenDisabled, "Set target mode")
+
     def SaveState(self) -> None:
         state = [marker.to_dict() for marker in self.list]
 
@@ -172,6 +175,12 @@ class MarkersControl(metaclass=Singleton):
         Publisher.sendMessage("Set point of interest", marker=marker)
 
         self.SaveState()
+
+    def UnsetTargetWhenDisabled(self, enabled: bool = False) -> None:
+        if not enabled:
+            target = self.FindTarget()
+            if target is not None:
+                self.UnsetTarget(target.marker_id)
 
     def UnsetTarget(self, marker_id: int) -> None:
         marker = self.list[marker_id]
