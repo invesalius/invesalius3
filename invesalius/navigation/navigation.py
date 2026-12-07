@@ -563,7 +563,12 @@ class Navigation(metaclass=Singleton):
         coil_names = tuple(coil_names)
 
         valid_coils = self.ValidateDualNavigationCoils(coil_names)
-        self.dual_navigation = bool(enabled) and self.CanUseDualNavigation() and valid_coils
+        enabled = bool(enabled) and self.CanUseDualNavigation() and valid_coils
+        if notify and enabled != self.dual_navigation:
+            if not self.event.is_set():
+                Publisher.sendMessage("Stop navigation")
+            Publisher.sendMessage("Unset all targets")
+        self.dual_navigation = enabled
         if valid_coils:
             self.dual_navigation_coils = coil_names
         self.SaveConfig("dual_navigation", self.dual_navigation)

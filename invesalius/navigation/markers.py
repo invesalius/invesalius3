@@ -43,7 +43,7 @@ class MarkersControl(metaclass=Singleton):
         Publisher.subscribe(self.OnRequestCoilTarget, "Request coil target")
         Publisher.subscribe(self.OnSelectCoil, "Select coil")
         Publisher.subscribe(self.OnResetCoilSelection, "Reset coil selection")
-        Publisher.subscribe(self.OnDualNavigationChanged, "Dual navigation changed")
+        Publisher.subscribe(self.UnsetAllTargets, "Unset all targets")
         Publisher.subscribe(self._UpdateDebugTargetPoses, "Set target")
         Publisher.subscribe(self._UpdateDebugTargetPoses, "Unset target")
 
@@ -210,20 +210,11 @@ class MarkersControl(metaclass=Singleton):
             self.navigation.SetTarget(marker)
         self.transformator.target = marker
 
-    def OnDualNavigationChanged(self, enabled=False, coil_names=()):
-        # Hiding the navigation view temporarily does not change the selected mode.
-        if enabled or self.navigation.dual_navigation:
-            return
-        target = self.FindTarget() or next((m for m in self.list if m.is_target), None)
+    def UnsetAllTargets(self):
         for marker in self.list:
-            if marker.is_target and marker is not target:
+            if marker.is_target:
                 self.UnsetTarget(marker.marker_id)
-        if (
-            target is not None
-            and target.coil_name in self.navigation.coil_registrations
-            and target.coil_name != self.navigation.main_coil
-        ):
-            self.SetTarget(target.marker_id)
+        Publisher.sendMessage("Press target mode button", pressed=False)
 
     def OnRequestCoilTarget(self, coil_name):
         if coil_name is None:

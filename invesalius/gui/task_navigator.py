@@ -2759,6 +2759,8 @@ class ControlPanel(wx.Panel):
         self.EnableToggleButton(self.dual_navigation_button, enabled)
 
     def OnDualNavigation(self, evt=None):
+        if self.nav_status:
+            self.OnStopNavigation()
         enabled = self.dual_navigation_button.GetValue()
         coil_names = None
         if enabled and len(self.navigation.coil_registrations) > 2:
