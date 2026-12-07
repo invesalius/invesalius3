@@ -43,6 +43,7 @@ class MarkersControl(metaclass=Singleton):
         Publisher.subscribe(self.OnRequestCoilTarget, "Request coil target")
         Publisher.subscribe(self.OnSelectCoil, "Select coil")
         Publisher.subscribe(self.OnResetCoilSelection, "Reset coil selection")
+        Publisher.subscribe(self.OnDualNavigationChanged, "Dual navigation changed")
         Publisher.subscribe(self._UpdateDebugTargetPoses, "Set target")
         Publisher.subscribe(self._UpdateDebugTargetPoses, "Unset target")
 
@@ -101,10 +102,9 @@ class MarkersControl(metaclass=Singleton):
 
         if marker.is_target:
             coil_name = self._ResolveTargetCoil(marker.coil_name)
-            conflict = (
-                self.FindTarget(coil_name) is not None
-                if coil_name is not None
-                else any(m.is_target and m.coil_name is None for m in self.list)
+            conflict = any(
+                m.is_target and (not self.navigation.dual_navigation or m.coil_name == coil_name)
+                for m in self.list
             )
             if conflict:
                 logging.warning("Ignoring duplicate target assignment for coil %s", coil_name)
@@ -210,6 +210,15 @@ class MarkersControl(metaclass=Singleton):
             self.navigation.SetTarget(marker)
         self.transformator.target = marker
 
+    def OnDualNavigationChanged(self, enabled=False, coil_names=()):
+        # Hiding the navigation view temporarily does not change the selected mode.
+        if enabled or self.navigation.dual_navigation:
+            return
+        target = self.FindTarget() or next((m for m in self.list if m.is_target), None)
+        for marker in self.list:
+            if marker.is_target and marker is not target:
+                self.UnsetTarget(marker.marker_id)
+
     def OnRequestCoilTarget(self, coil_name):
         if coil_name is None:
             return
@@ -235,13 +244,22 @@ class MarkersControl(metaclass=Singleton):
             raise ValueError("The selected coil is not registered")
         if marker.coil_name is not None and marker.coil_name != coil_name:
             raise ValueError(f"Target already belongs to {marker.coil_name}")
-        previous_target = self.FindTarget(coil_name)
+        previous_targets = [
+            m
+            for m in self.list
+            if m.is_target
+            and m is not marker
+            and (not self.navigation.dual_navigation or m.coil_name == coil_name)
+        ]
 
-        if check_for_previous and previous_target is marker:
+        if check_for_previous and marker.is_target and not previous_targets:
             return
 
-        # Validate first, then update both markers before notifying consumers.
-        if previous_target is not None and previous_target is not marker:
+        # Validate first, then update all markers before notifying consumers.
+        for previous_target in previous_targets:
+            self.navigation.ResetCoilAtTarget(previous_target.coil_name)
+            if previous_target.coil_name == self.navigation.main_coil:
+                self.navigation.UnsetTarget()
             previous_target.is_target = False
             previous_target._set_target_coil(None)
 
@@ -252,7 +270,7 @@ class MarkersControl(metaclass=Singleton):
         if coil_name == self.navigation.main_coil:
             self.navigation.SetTarget(marker)
 
-        if previous_target is not None and previous_target is not marker:
+        for previous_target in previous_targets:
             Publisher.sendMessage("Unset target", marker=previous_target)
             Publisher.sendMessage(
                 "Set target transparency", marker=previous_target, transparent=False
