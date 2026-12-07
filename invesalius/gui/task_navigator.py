@@ -2239,11 +2239,15 @@ class RobotButtonsPanel(wx.Panel):
         self.UpdateRobotButtons()
 
     # 'Track target with robot' button
-    def EnableRobotTrackTargetButton(self, enabled=False):
+    def EnableRobotTrackTargetButton(self, enabled=False, robot_id=None):
+        if robot_id is not None and robot_id != self.robot.robot_id:
+            return
         self.UpdateToggleButton(self.robot_track_target_button)
         self.EnableToggleButton(self.robot_track_target_button, enabled)
 
-    def PressRobotTrackTargetButton(self, pressed):
+    def PressRobotTrackTargetButton(self, pressed, robot_id=None):
+        if robot_id is not None and robot_id != self.robot.robot_id:
+            return
         if pressed:
             if not self.robot_track_target_button.IsEnabled():
                 return
@@ -2253,7 +2257,7 @@ class RobotButtonsPanel(wx.Panel):
     def OnRobotTrackTargetButton(self, evt=None, ctrl=None):
         self.UpdateToggleButton(self.robot_track_target_button)
         pressed = self.robot_track_target_button.GetValue()
-        Publisher.sendMessage("Robot tracking status", status=pressed)
+        Publisher.sendMessage("Robot tracking status", status=pressed, robot_id=self.robot.robot_id)
         if pressed:
             self.robot.SetObjective(RobotObjective.TRACK_TARGET)
         else:
@@ -2267,7 +2271,9 @@ class RobotButtonsPanel(wx.Panel):
         self.UpdateToggleButton(self.robot_move_away_button)
         self.EnableToggleButton(self.robot_move_away_button, enabled)
 
-    def PressRobotMoveAwayButton(self, pressed):
+    def PressRobotMoveAwayButton(self, pressed, robot_id=None):
+        if robot_id is not None and robot_id != self.robot.robot_id:
+            return
         self.UpdateToggleButton(self.robot_move_away_button, pressed)
         self.OnRobotMoveAwayButton()
 

@@ -364,16 +364,16 @@ class Robot:
         self.objective = RobotObjective(objective)
         if self.objective == RobotObjective.TRACK_TARGET:
             # Unpress 'Move away from robot' button when the robot is tracking the target.
-            Publisher.sendMessage("Press move away button", pressed=False)
+            Publisher.sendMessage("Press move away button", pressed=False, robot_id=self.robot_id)
 
         elif self.objective == RobotObjective.MOVE_AWAY_FROM_HEAD:
             # Unpress 'Track target' button when the robot is moving away from head.
-            Publisher.sendMessage("Press robot button", pressed=False)
+            Publisher.sendMessage("Press robot button", pressed=False, robot_id=self.robot_id)
 
         elif self.objective == RobotObjective.NONE:
             # Unpress 'Track target' and 'Move away from robot' buttons when the robot has no objective.
-            Publisher.sendMessage("Press robot button", pressed=False)
-            Publisher.sendMessage("Press move away button", pressed=False)
+            Publisher.sendMessage("Press robot button", pressed=False, robot_id=self.robot_id)
+            Publisher.sendMessage("Press move away button", pressed=False, robot_id=self.robot_id)
 
     def OnRobotInitialConfig(self, config, robot_id=None):
         if robot_id is not None and robot_id != self.robot_id:

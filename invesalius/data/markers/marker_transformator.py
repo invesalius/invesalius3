@@ -28,7 +28,7 @@ class MarkerTransformator:
         self.target = None
         self.is_target_mode = False
 
-        self.robot_track_status = False
+        self.robot_track_status = {}
 
         self.__bind_events()
 
@@ -51,7 +51,10 @@ class MarkerTransformator:
 
     def UpdateZOffsetTargetByRobot(self, z_offset, robot_id=None):
         marker = self.target_resolver(robot_id) if self.target_resolver else self.target
-        if not marker or not self.robot_track_status:
+        tracking = self.robot_track_status.get(robot_id, False)
+        if robot_id is None and len(self.robot_track_status) == 1:
+            tracking = next(iter(self.robot_track_status.values()))
+        if not marker or not tracking:
             return
         if not z_offset or not np.isfinite(z_offset):
             return
@@ -71,8 +74,8 @@ class MarkerTransformator:
         if marker.is_target:
             Publisher.sendMessage("Set target", marker=marker)
 
-    def UpdateRobotTrackStatus(self, status):
-        self.robot_track_status = status
+    def UpdateRobotTrackStatus(self, status, robot_id=None):
+        self.robot_track_status[robot_id] = status
 
     def SetTarget(self, marker):
         self.target = self.main_target_resolver() if self.main_target_resolver else marker
