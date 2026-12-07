@@ -1190,7 +1190,7 @@ class ObjectTab(wx.Panel):
 
         # Robot 1
         self.robot_1_lbl = wx.StaticText(self, -1, _("Robot 1 is connected. Coil attached: "))
-        coil_name_1 = self.robot_1.GetCoilName() if self.robot_1 else ""
+        coil_name_1 = (self.robot_1.GetCoilName() if self.robot_1 else None) or ""
         self.choice_robot_1_coil = wx.ComboBox(
             self,
             -1,
@@ -1239,30 +1239,24 @@ class ObjectTab(wx.Panel):
         Publisher.subscribe(self.OnEnableRobot, "Enable robot")
 
     def OnEnableRobot(self, enabled=False, robot_id=None):
-        show_multicoil = self.navigation.n_coils > 1
-
         if robot_id == 0:
             if enabled:
-                self.choice_robot_0_coil.Show(show_multicoil)
                 self.robot_0_lbl.SetLabel("Robot 0 is connected. Coil attached: ")
                 if self.robot_0 and self.robot_0.GetCoilName():
                     self.choice_robot_0_coil.SetValue(self.robot_0.GetCoilName())
             else:
-                self.choice_robot_0_coil.Show(False)
                 self.robot_0_lbl.SetLabel("Robot 0 is not connected.")
         elif robot_id == 1:
             if not self.robot_1:
                 self.robot_1 = self.robots.GetRobot(1)
 
             if enabled:
-                self.choice_robot_1_coil.Show(show_multicoil)
                 self.robot_1_lbl.SetLabel("Robot 1 is connected. Coil attached: ")
                 if self.robot_1 and self.robot_1.GetCoilName():
                     self.choice_robot_1_coil.SetValue(self.robot_1.GetCoilName())
             else:
-                self.choice_robot_1_coil.Show(False)
                 self.robot_1_lbl.SetLabel("Robot 1 is not connected.")
-        self.Layout()
+        self.ShowMulticoilGUI(self.navigation.n_coils > 1)
 
     def OnChoiceRobotCoil(self, event, robot):
         if not robot:
@@ -1380,16 +1374,17 @@ class ObjectTab(wx.Panel):
         self.sel_sizer.GetStaticBox().Show(show_multicoil)
         self.sel_sizer.ShowItems(show_multicoil)
 
-        self.robot_sizer.GetStaticBox().Show(show_multicoil)
-        self.robot_sizer.ShowItems(show_multicoil)
+        show_robot_selection = show_multicoil or any(
+            robot is not None and robot.IsConnected() for robot in (self.robot_0, self.robot_1)
+        )
+        self.robot_sizer.GetStaticBox().Show(show_robot_selection)
+        self.robot_sizer.ShowItems(show_robot_selection)
 
         # Show the robot coil combobox only if the robot is connected
         if hasattr(self, "choice_robot_0_coil"):
-            self.choice_robot_0_coil.Show(show_multicoil and self.robot_0.IsConnected())
+            self.choice_robot_0_coil.Show(self.robot_0.IsConnected())
         if hasattr(self, "choice_robot_1_coil"):
-            self.choice_robot_1_coil.Show(
-                show_multicoil and self.robot_1 is not None and self.robot_1.IsConnected()
-            )
+            self.choice_robot_1_coil.Show(self.robot_1 is not None and self.robot_1.IsConnected())
 
         self.Layout()
 
@@ -1464,12 +1459,6 @@ class ObjectTab(wx.Panel):
         )
 
         done = self.navigation.CoilSelectionDone()
-        if done and n_coils_selected == 1 and self.navigation.n_coils == 1:
-            # Probe-only navigation can also be ready without a registered coil.
-            coil_name = next(iter(self.navigation.coil_registrations))
-            if hasattr(self, "robot_0"):
-                self.robots.AssignCoilToRobot(self.robot_0.robot_id, coil_name)
-
         # Refresh robot choices on selection, reset, and configuration restore.
         for robot, choice in (
             (self.robot_0, self.choice_robot_0_coil),
