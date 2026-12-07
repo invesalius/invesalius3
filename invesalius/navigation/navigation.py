@@ -814,6 +814,11 @@ class Navigation(metaclass=Singleton):
         Publisher.sendMessage("Remove tracts", coil_name=coil_name)
         if bundle is not None:
             self._last_tracts = coil_name, payload
+        if (
+            coord_offset is not None
+            and np.isfinite(coord_offset).all()
+            and np.isfinite(coord_offset_w).all()
+        ):
             Publisher.sendMessage(
                 "Update tracts",
                 coil_name=coil_name,

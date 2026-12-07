@@ -382,10 +382,15 @@ class ComputeTractsThread(threading.Thread):
                 # get from the queue the coordinates, coregistration transformation matrix, and flipped matrix
                 # print("Here")
                 m_img_flip, coil_pose = self.coord_tracts_queue.get_nowait()
+                # Keep the seed visible while streamline computation waits for stability.
+                coord_offset = m_img_flip[:3, -1] - offset * m_img_flip[:3, 2]
+                coord_offset_w = (np.linalg.inv(affine) @ np.append(coord_offset, 1.0))[:3]
                 if not stability.update(m_img_flip, coil_pose):
                     bundle = None
                     n_tracts = 0
-                    _publish_tracts(self.tracts_queue, (None, affine_vtk, None, None))
+                    _publish_tracts(
+                        self.tracts_queue, (None, affine_vtk, coord_offset, coord_offset_w)
+                    )
                     self.coord_tracts_queue.task_done()
                     time.sleep(self.sle)
                     continue
@@ -405,14 +410,9 @@ class ComputeTractsThread(threading.Thread):
                 # m_img_flip = m_img.copy()
                 # m_img_flip[1, -1] = -m_img_flip[1, -1]
 
-                # translate the coordinate along the normal vector of the object/coil
-                coord_offset = m_img_flip[:3, -1] - offset * m_img_flip[:3, 2]
-                # coord_offset = np.array([[27.53, -77.37, 46.42]])
-
                 # print("p_new_shape", coord_offset.shape)
                 # print("m_img_flip_shape", m_img_flip.shape)
                 seed_trk = img_utils.convert_world_to_voxel(coord_offset, affine)
-                coord_offset_w = np.hstack((coord_offset, 1.0)).reshape([4, 1])
                 # Juuso's
                 # seed_trk = np.array([[-8.49, -8.39, 2.5]])
                 # Baran M1
@@ -435,8 +435,6 @@ class ComputeTractsThread(threading.Thread):
                     bundle = _append_branch(bundle, branch)
                     n_tracts += branch.GetNumberOfBlocks()
 
-                coord_offset_w = np.linalg.inv(affine) @ coord_offset_w
-                coord_offset_w = np.squeeze(coord_offset_w.T[:, :3])
                 # rethink if this should be inside the if condition, it may lock the thread if no tracts are found
                 # use no wait to ensure maximum speed and avoid visualizing old tracts in the queue, this might
                 # be more evident in slow computer or for heavier tract computations, it is better slow update
@@ -530,10 +528,18 @@ class ComputeTractsACTThread(threading.Thread):
             try:
                 # get from the queue the coordinates, coregistration transformation matrix, and flipped matrix
                 m_img_flip, coil_pose = self.coord_tracts_queue.get_nowait()
+                # Query ACT in its own voxel geometry, using world coordinates between images.
+                coord_list_w_tr = m_img_flip @ coord_list_w
+                coord_offset = grid_offset(act_data, coord_list_w_tr, inv_affine)
+                if coord_offset is None:
+                    coord_offset = m_img_flip[:3, -1] - offset * m_img_flip[:3, 2]
+                coord_offset_w = (inv_affine @ np.append(coord_offset, 1.0))[:3]
                 if not stability.update(m_img_flip, coil_pose):
                     bundle = None
                     n_tracts, count_loop = 0, 0
-                    _publish_tracts(self.tracts_queue, (None, affine_vtk, None, None))
+                    _publish_tracts(
+                        self.tracts_queue, (None, affine_vtk, coord_offset, coord_offset_w)
+                    )
                     self.coord_tracts_queue.task_done()
                     time.sleep(self.sleep_thread)
                     continue
@@ -555,13 +561,6 @@ class ComputeTractsACTThread(threading.Thread):
                 trekker.minFODamp(n_param * 0.01)
                 # ---
 
-                # Query ACT in its own voxel geometry, using world coordinates between images.
-                coord_list_w_tr = m_img_flip @ coord_list_w
-                coord_offset = grid_offset(act_data, coord_list_w_tr, inv_affine)
-                if coord_offset is None:
-                    coord_offset = m_img_flip[:3, -1] - offset * m_img_flip[:3, 2]
-                # ---
-
                 # Spherical sampling of seed coordinates ---
                 # compute the samples of a sphere centered on seed coordinate offset by the grid
                 # given in the invesalius-vtk space
@@ -570,15 +569,9 @@ class ComputeTractsACTThread(threading.Thread):
                 # translate the spherical grid samples to the coil location in invesalius-vtk space
                 seed_trk_r_inv = m_seed @ coord_list_sphere[:, samples]
 
-                coord_offset_w = np.hstack((coord_offset, 1.0)).reshape([4, 1])
-
                 seed_trk_r_world = (inv_affine @ seed_trk_r_inv)[:3].T
                 white_matter = white_matter_seed_mask(seed_trk_r_world, *act_data)
                 seed_trk_r_world_sampled = seed_trk_r_world[white_matter][:n_threads]
-
-                # convert to the world coordinate system for saving in the marker list
-                coord_offset_w = inv_affine @ coord_offset_w
-                coord_offset_w = np.squeeze(coord_offset_w.T[:, :3])
 
                 # DEBUG: uncomment the seed_trk below
                 # seed_trk.shape == [1, 3]
@@ -594,6 +587,9 @@ class ComputeTractsACTThread(threading.Thread):
 
                 seed_coordinates = prepare_seed_coordinates(seed_trk_r_world_sampled)
                 if seed_coordinates is None:
+                    _publish_tracts(
+                        self.tracts_queue, (bundle, affine_vtk, coord_offset, coord_offset_w)
+                    )
                     self.coord_tracts_queue.task_done()
                     time.sleep(self.sleep_thread)
                     continue

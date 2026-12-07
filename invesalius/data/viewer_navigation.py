@@ -901,16 +901,17 @@ class NavigationView:
         if scene is None:
             return
 
-        scene.tracts_status = True
-        self.efield.visualizer.RemoveEfieldEdges()
-        mapper = vtkCompositePolyDataMapper()
-        mapper.SetInputDataObject(root)
+        scene.tracts_status = root is not None
+        if root is not None:
+            self.efield.visualizer.RemoveEfieldEdges()
+            mapper = vtkCompositePolyDataMapper()
+            mapper.SetInputDataObject(root)
 
-        scene.actor_tracts = vtkActor()
-        scene.actor_tracts.SetMapper(mapper)
-        scene.actor_tracts.SetUserMatrix(affine_vtk)
+            scene.actor_tracts = vtkActor()
+            scene.actor_tracts.SetMapper(mapper)
+            scene.actor_tracts.SetUserMatrix(affine_vtk)
 
-        scene.ren.AddActor(scene.actor_tracts)
+            scene.ren.AddActor(scene.actor_tracts)
         if scene.mark_actor:
             scene.mark_actor.SetPosition(coord_offset)
             scene.mark_actor.SetVisibility(True)
