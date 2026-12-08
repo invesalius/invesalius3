@@ -108,7 +108,7 @@ class Panel(wx.Panel):
         wx.Panel.__init__(self, parent, pos=wx.Point(5, 5), size=wx.Size(385, 656))
 
         # sizer = wx.BoxSizer(wx.VERTICAL)
-        gbs = wx.GridBagSizer(5, 5)
+        gbs = wx.GridBagSizer(0, 5)
         # sizer.Add(UpperTaskPanel(self), 5, wx.EXPAND|wx.GROW)
         self.uppertaskpanel = UpperTaskPanel(self)
         gbs.Add(self.uppertaskpanel, (0, 0), flag=wx.EXPAND)

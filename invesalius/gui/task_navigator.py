@@ -97,13 +97,10 @@ class TaskPanel(wx.Panel):
 class InnerTaskPanel(wx.Panel):
     def __init__(self, parent):
         wx.Panel.__init__(self, parent)
-        default_colour = self.GetBackgroundColour()
-        background_colour = wx.Colour(255, 255, 255)
-        self.SetBackgroundColour(background_colour)
+        self.SetBackgroundColour(parent.GetBackgroundColour())
 
         # Fold panel which contains navigation configurations
         fold_panel = FoldPanel(self)
-        fold_panel.SetBackgroundColour(default_colour)
 
         # Add line sizer into main sizer
         main_sizer = wx.BoxSizer(wx.VERTICAL)
@@ -136,10 +133,7 @@ class FoldPanel(wx.Panel):
 class InnerFoldPanel(wx.Panel):
     def __init__(self, parent):
         wx.Panel.__init__(self, parent)
-        try:
-            default_colour = wx.SystemSettings.GetColour(wx.SYS_COLOUR_MENUBAR)
-        except AttributeError:
-            default_colour = wx.SystemSettings_GetColour(wx.SYS_COLOUR_MENUBAR)
+        default_colour = parent.GetBackgroundColour()
         self.SetBackgroundColour(default_colour)
 
         self.__bind_events()
@@ -318,9 +312,7 @@ class InnerFoldPanel(wx.Panel):
 class CoregistrationPanel(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
-        # Changed from default color for OSX
-        background_colour = (255, 255, 255)
-        self.SetBackgroundColour(background_colour)
+        self.SetBackgroundColour(parent.GetBackgroundColour())
 
         book = wx.Notebook(self, -1, style=wx.BK_DEFAULT)
         book.Bind(wx.EVT_BOOKCTRL_PAGE_CHANGING, self.OnPageChanging)
@@ -639,6 +631,7 @@ class ImportsPage(wx.Panel):
 class HeadPage(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
+        self.SetBackgroundColour(wx.WHITE)
         self.peeling = SurfacePainting().peeling
 
         # Create sizers
@@ -1074,6 +1067,7 @@ class HeadPage(wx.Panel):
 class ImagePage(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
+        self.SetBackgroundColour(wx.WHITE)
 
         self.image = nav_hub.image
         self.btns_set_fiducial = [None, None, None]
@@ -1287,6 +1281,7 @@ class ImagePage(wx.Panel):
 class TrackerPage(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
+        self.SetBackgroundColour(wx.WHITE)
 
         self.icp = nav_hub.icp
         self.tracker = nav_hub.tracker
@@ -1577,6 +1572,7 @@ class TrackerPage(wx.Panel):
 class RefinePage(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
+        self.SetBackgroundColour(wx.WHITE)
         self.icp = nav_hub.icp
         self.tracker = nav_hub.tracker
         self.image = nav_hub.image
@@ -1731,6 +1727,7 @@ class RefinePage(wx.Panel):
 class StylusPage(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
+        self.SetBackgroundColour(wx.WHITE)
         self.navigation = nav_hub.navigation
         self.tracker = nav_hub.tracker
 
@@ -1834,6 +1831,7 @@ class StylusPage(wx.Panel):
 class StimulatorPage(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
+        self.SetBackgroundColour(wx.WHITE)
         self.navigation = nav_hub.navigation
 
         border = wx.FlexGridSizer(1, 2, 1)
