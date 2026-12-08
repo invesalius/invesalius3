@@ -314,7 +314,8 @@ class CoregistrationPanel(wx.Panel):
         wx.Panel.__init__(self, parent)
         self.SetBackgroundColour(parent.GetBackgroundColour())
 
-        book = wx.Notebook(self, -1, style=wx.BK_DEFAULT)
+        style = wx.NB_MULTILINE if sys.platform == "win32" else wx.BK_DEFAULT
+        book = wx.Notebook(self, -1, style=style)
         book.Bind(wx.EVT_BOOKCTRL_PAGE_CHANGING, self.OnPageChanging)
         book.Bind(wx.EVT_BOOKCTRL_PAGE_CHANGED, self.OnPageChanged)
         if sys.platform != "win32":
@@ -347,7 +348,30 @@ class CoregistrationPanel(wx.Panel):
 
         book.Refresh()
         self.book = book
+        if sys.platform == "win32":
+            book.Bind(wx.EVT_SIZE, self.OnNotebookSize)
         self.__bind_events()
+
+    def OnNotebookSize(self, evt):
+        evt.Skip()
+        # Measure the height after the native control has wrapped its tabs.
+        wx.CallAfter(self.ResizeNotebook)
+
+    def ResizeNotebook(self):
+        if not self:
+            return
+        self.book.InvalidateBestSize()
+        height = self.book.GetBestSize().height
+        min_size = self.GetMinSize()
+        if height == min_size.height:
+            return
+        self.SetMinSize((min_size.width, height))
+        self.SetSize((-1, height))
+        item = self.GetParent()
+        item.InvalidateBestSize()
+        item.ResizePanel()
+        item.GetGrandParent().RefreshPanelsFrom(item)
+        Publisher.sendMessage("Update navigation panel")
 
     def __bind_events(self):
         Publisher.subscribe(self._FoldImports, "Move to imports page")

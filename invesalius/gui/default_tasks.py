@@ -354,9 +354,8 @@ class UpperTaskPanel(wx.Panel):
         # Show the navigation panel in navigation mode; otherwise, show the imports panel
         if mode == const.MODE_NAVIGATOR:
             self.fold_panel.Expand(self.fold_panel.GetFoldPanel(1))
-            min_width = max(385, sizer.GetMinSize().width) + wx.SystemSettings.GetMetric(
-                wx.SYS_VSCROLL_X
-            )
+            scrollbar_width = wx.SystemSettings.GetMetric(wx.SYS_VSCROLL_X, self)
+            min_width = max(self.FromDIP(385), sizer.GetMinSize().width) + scrollbar_width
             self.SetMinSize((min_width, 0))
             self.fold_panel.Bind(fpb.EVT_CAPTIONBAR, self.OnNavigationFold)
             self.Bind(wx.EVT_SIZE, self.OnNavigationResize)
