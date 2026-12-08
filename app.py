@@ -22,7 +22,6 @@ import argparse
 import multiprocessing
 import os
 import re
-import shutil
 import sys
 import traceback
 
@@ -172,11 +171,6 @@ class Inv3SplashScreen(SplashScreen):
                     session.SetConfig("language", lang)
                     i18n.tr.reset()
                 else:
-                    homedir = os.path.expanduser("~")
-                    config_dir = os.path.join(homedir, ".invesalius")
-                    if os.path.exists(config_dir):
-                        shutil.rmtree(config_dir)
-
                     sys.exit()
 
             dialog.Destroy()
