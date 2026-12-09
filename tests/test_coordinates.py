@@ -9,7 +9,7 @@ def test_get_coordinates_for_thread_no_tracker():
     should return (None, None) instead of raising an UnboundLocalError."""
     coord, marker_visibilities = GetCoordinatesForThread(None, const.SELECT, 0)
     assert coord is None
-    assert marker_visibilities is None
+    assert marker_visibilities == [False, False, False]
 
 
 def test_get_coordinates_for_thread_dispatches_tracker(mocker):

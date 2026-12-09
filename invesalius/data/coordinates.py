@@ -117,7 +117,7 @@ def GetCoordinatesForThread(
     """
 
     coord = None
-    marker_visibilities = None
+    marker_visibilities = [False, False, False]
     if tracker_id:
         getcoord = {
             const.MTC: ClaronCoord,
