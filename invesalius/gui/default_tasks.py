@@ -19,6 +19,7 @@
 
 import wx
 import wx.lib.agw.foldpanelbar as fpb
+import wx.lib.scrolledpanel as scrolled
 
 import invesalius.constants as const
 import invesalius.gui.data_notebook as nb
@@ -107,7 +108,7 @@ class Panel(wx.Panel):
         wx.Panel.__init__(self, parent, pos=wx.Point(5, 5), size=wx.Size(385, 656))
 
         # sizer = wx.BoxSizer(wx.VERTICAL)
-        gbs = wx.GridBagSizer(5, 5)
+        gbs = wx.GridBagSizer(0, 5)
         # sizer.Add(UpperTaskPanel(self), 5, wx.EXPAND|wx.GROW)
         self.uppertaskpanel = UpperTaskPanel(self)
         gbs.Add(self.uppertaskpanel, (0, 0), flag=wx.EXPAND)
@@ -127,6 +128,7 @@ class Panel(wx.Panel):
 
         # self.SetSizerAndFit(sizer)
         self.SetSizer(sizer)
+        self.SetMinSize((max(385, sizer.GetMinSize().width), -1))
         self.Layout()
         self.__bind_events()
 
@@ -150,6 +152,7 @@ class Panel(wx.Panel):
         self.uppertaskpanel.Destroy()
         self.uppertaskpanel = UpperTaskPanel(self)
         self.gbs.Add(self.uppertaskpanel, (0, 0), flag=wx.EXPAND)
+        self.SetMinSize((max(385, self.GetSizer().GetMinSize().width), -1))
         self.Layout()
         self.Refresh()
         project_status = session.GetConfig("project_status")
@@ -257,6 +260,9 @@ class LowerTaskPanel(wx.Panel):
 class UpperTaskPanel(wx.Panel):
     def __init__(self, parent):
         wx.Panel.__init__(self, parent)
+        session = ses.Session()
+        mode = session.GetConfig("mode")
+        self.section_contents = []
         fold_panel = fpb.FoldPanelBar(
             self, -1, wx.DefaultPosition, wx.DefaultSize, FPB_DEFAULT_STYLE, fpb.FPB_SINGLE_FOLD
         )
@@ -267,9 +273,6 @@ class UpperTaskPanel(wx.Panel):
 
         self.enable_items = []
         self.overwrite = False
-
-        session = ses.Session()
-        mode = session.GetConfig("mode")
 
         print("Mode: ", mode)
 
@@ -301,9 +304,24 @@ class UpperTaskPanel(wx.Panel):
             # col = style.GetFirstColour()
 
             # Add panel to FoldPanel
+            if mode == const.MODE_NAVIGATOR:
+                # Keep both captions visible while only the open section scrolls.
+                content = scrolled.ScrolledPanel(item)
+                content_sizer = wx.BoxSizer(wx.VERTICAL)
+                content_sizer.Add(panel(content), 0, wx.EXPAND)
+                content.SetSizer(content_sizer)
+                content.SetMinSize((0, 0))
+                content.SetupScrolling(scroll_x=False, scroll_y=True, rate_y=1)
+                content.Bind(
+                    wx.EVT_MOUSEWHEEL,
+                    lambda evt, content=content: self.OnSectionMouseWheel(evt, content),
+                )
+                self.section_contents.append(content)
+            else:
+                content = panel(item)
             fold_panel.AddFoldPanelWindow(
                 item,
-                panel(item),
+                content,
                 # Spacing= 0,
                 leftSpacing=0,
                 rightSpacing=0,
@@ -336,8 +354,53 @@ class UpperTaskPanel(wx.Panel):
         # Show the navigation panel in navigation mode; otherwise, show the imports panel
         if mode == const.MODE_NAVIGATOR:
             self.fold_panel.Expand(self.fold_panel.GetFoldPanel(1))
+            scrollbar_width = wx.SystemSettings.GetMetric(wx.SYS_VSCROLL_X, self)
+            min_width = max(self.FromDIP(385), sizer.GetMinSize().width) + scrollbar_width
+            self.SetMinSize((min_width, 0))
+            self.fold_panel.Bind(fpb.EVT_CAPTIONBAR, self.OnNavigationFold)
+            self.Bind(wx.EVT_SIZE, self.OnNavigationResize)
+            Publisher.subscribe(self.LayoutNavigationSections, "Update navigation panel")
+            wx.CallAfter(self.LayoutNavigationSections)
         else:
             self.fold_panel.Expand(self.fold_panel.GetFoldPanel(0))
+
+    def OnNavigationFold(self, evt):
+        evt.Skip()
+        wx.CallAfter(Publisher.sendMessage, "Update navigation panel")
+
+    def OnSectionMouseWheel(self, evt, content):
+        if evt.GetWheelAxis() != wx.MOUSE_WHEEL_VERTICAL:
+            evt.Skip()
+            return
+        distance = (
+            content.GetClientSize().height if evt.IsPageScroll() else 20 * evt.GetLinesPerAction()
+        )
+        offset = round(evt.GetWheelRotation() * distance / evt.GetWheelDelta())
+        content.Scroll(-1, max(0, content.GetViewStart()[1] - offset))
+
+    def OnNavigationResize(self, evt):
+        evt.Skip()
+        self.LayoutNavigationSections()
+
+    def LayoutNavigationSections(self):
+        if not self:
+            return
+        bar = self.fold_panel
+        bar.SetMinSize((0, 0))
+        self.Layout()
+        available = bar.GetClientSize().height - sum(
+            bar.GetFoldPanel(i).GetCaptionLength() for i in range(len(self.section_contents))
+        )
+        for i, content in enumerate(self.section_contents):
+            item = bar.GetFoldPanel(i)
+            spacing = content.GetPosition().y - item.GetCaptionLength()
+            height = max(0, available - spacing)
+            content.SetSize((bar.GetClientSize().width, height))
+            content.Layout()
+            content.FitInside()
+            item.InvalidateBestSize()
+            item.ResizePanel()
+        bar.RefreshPanelsFrom(bar.GetFoldPanel(0))
 
     def __bind_events(self):
         session = ses.Session()

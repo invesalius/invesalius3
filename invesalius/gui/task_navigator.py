@@ -97,13 +97,10 @@ class TaskPanel(wx.Panel):
 class InnerTaskPanel(wx.Panel):
     def __init__(self, parent):
         wx.Panel.__init__(self, parent)
-        default_colour = self.GetBackgroundColour()
-        background_colour = wx.Colour(255, 255, 255)
-        self.SetBackgroundColour(background_colour)
+        self.SetBackgroundColour(parent.GetBackgroundColour())
 
         # Fold panel which contains navigation configurations
         fold_panel = FoldPanel(self)
-        fold_panel.SetBackgroundColour(default_colour)
 
         # Add line sizer into main sizer
         main_sizer = wx.BoxSizer(wx.VERTICAL)
@@ -136,23 +133,13 @@ class FoldPanel(wx.Panel):
 class InnerFoldPanel(wx.Panel):
     def __init__(self, parent):
         wx.Panel.__init__(self, parent)
-        try:
-            default_colour = wx.SystemSettings.GetColour(wx.SYS_COLOUR_MENUBAR)
-        except AttributeError:
-            default_colour = wx.SystemSettings_GetColour(wx.SYS_COLOUR_MENUBAR)
+        default_colour = parent.GetBackgroundColour()
         self.SetBackgroundColour(default_colour)
 
         self.__bind_events()
-        # Fold panel and its style settings
-        # FIXME: If we dont insert a value in size or if we set wx.DefaultSize,
-        # the fold_panel doesnt show. This means that, for some reason, Sizer
-        # is not working properly in this panel. It might be on some child or
-        # parent panel. Perhaps we need to insert the item into the sizer also...
-        # Study this.
+        # FoldPanelBar needs an initial size; its contents determine the height.
 
-        fold_panel = fpb.FoldPanelBar(
-            self, -1, wx.DefaultPosition, (10, 800), 0, fpb.FPB_SINGLE_FOLD
-        )
+        fold_panel = fpb.FoldPanelBar(self, -1, wx.DefaultPosition, (10, 1), 0, fpb.FPB_SINGLE_FOLD)
         gbs = wx.GridBagSizer(5, 5)
         gbs.AddGrowableCol(0, 1)
         self.gbs = gbs
@@ -293,6 +280,7 @@ class InnerFoldPanel(wx.Panel):
     def CollapseNavigation(self, done):
         if not done:  # Coil selection is no longer complete, so hide navigation panel
             self.fold_panel.Collapse(self.nav_panel)
+            Publisher.sendMessage("Update navigation panel")
 
     def OnFoldPressCaption(self, evt):
         id = evt.GetTag().GetId()
@@ -302,6 +290,7 @@ class InnerFoldPanel(wx.Panel):
             self.fold_panel.Expand(evt.GetTag())
         else:
             self.fold_panel.Collapse(evt.GetTag())
+        Publisher.sendMessage("Update navigation panel")
 
     def ResizeFPB(self):
         sizeNeeded = self.fold_panel.GetPanelsLength(0, 0)[2]
@@ -317,16 +306,16 @@ class InnerFoldPanel(wx.Panel):
 
     def OpenNavigation(self):
         self.fold_panel.Expand(self.fold_panel.GetFoldPanel(1))
+        Publisher.sendMessage("Update navigation panel")
 
 
 class CoregistrationPanel(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
-        # Changed from default color for OSX
-        background_colour = (255, 255, 255)
-        self.SetBackgroundColour(background_colour)
+        self.SetBackgroundColour(parent.GetBackgroundColour())
 
-        book = wx.Notebook(self, -1, style=wx.BK_DEFAULT)
+        style = wx.NB_MULTILINE if sys.platform == "win32" else wx.BK_DEFAULT
+        book = wx.Notebook(self, -1, style=style)
         book.Bind(wx.EVT_BOOKCTRL_PAGE_CHANGING, self.OnPageChanging)
         book.Bind(wx.EVT_BOOKCTRL_PAGE_CHANGED, self.OnPageChanged)
         if sys.platform != "win32":
@@ -359,7 +348,30 @@ class CoregistrationPanel(wx.Panel):
 
         book.Refresh()
         self.book = book
+        if sys.platform == "win32":
+            book.Bind(wx.EVT_SIZE, self.OnNotebookSize)
         self.__bind_events()
+
+    def OnNotebookSize(self, evt):
+        evt.Skip()
+        # Measure the height after the native control has wrapped its tabs.
+        wx.CallAfter(self.ResizeNotebook)
+
+    def ResizeNotebook(self):
+        if not self:
+            return
+        self.book.InvalidateBestSize()
+        height = self.book.GetBestSize().height
+        min_size = self.GetMinSize()
+        if height == min_size.height:
+            return
+        self.SetMinSize((min_size.width, height))
+        self.SetSize((-1, height))
+        item = self.GetParent()
+        item.InvalidateBestSize()
+        item.ResizePanel()
+        item.GetGrandParent().RefreshPanelsFrom(item)
+        Publisher.sendMessage("Update navigation panel")
 
     def __bind_events(self):
         Publisher.subscribe(self._FoldImports, "Move to imports page")
@@ -643,6 +655,7 @@ class ImportsPage(wx.Panel):
 class HeadPage(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
+        self.SetBackgroundColour(wx.WHITE)
         self.peeling = SurfacePainting().peeling
 
         # Create sizers
@@ -1078,6 +1091,7 @@ class HeadPage(wx.Panel):
 class ImagePage(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
+        self.SetBackgroundColour(wx.WHITE)
 
         self.image = nav_hub.image
         self.btns_set_fiducial = [None, None, None]
@@ -1291,6 +1305,7 @@ class ImagePage(wx.Panel):
 class TrackerPage(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
+        self.SetBackgroundColour(wx.WHITE)
 
         self.icp = nav_hub.icp
         self.tracker = nav_hub.tracker
@@ -1581,6 +1596,7 @@ class TrackerPage(wx.Panel):
 class RefinePage(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
+        self.SetBackgroundColour(wx.WHITE)
         self.icp = nav_hub.icp
         self.tracker = nav_hub.tracker
         self.image = nav_hub.image
@@ -1735,6 +1751,7 @@ class RefinePage(wx.Panel):
 class StylusPage(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
+        self.SetBackgroundColour(wx.WHITE)
         self.navigation = nav_hub.navigation
         self.tracker = nav_hub.tracker
 
@@ -1838,6 +1855,7 @@ class StylusPage(wx.Panel):
 class StimulatorPage(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
+        self.SetBackgroundColour(wx.WHITE)
         self.navigation = nav_hub.navigation
 
         border = wx.FlexGridSizer(1, 2, 1)
@@ -1981,9 +1999,24 @@ class NavigationPanel(wx.Panel):
         Publisher.subscribe(self.OnUpdateNavigationPanel, "Update navigation panel")
 
     def OnUpdateNavigationPanel(self):
-        self.sizer.Fit(self)
-        if self.GetParent().IsExpanded():
-            self.GetParent().Fit()
+        panel = self
+        while panel is not None:
+            panel.InvalidateBestSize()
+            if isinstance(panel, scrolled.ScrolledPanel):
+                panel.Layout()
+                panel.FitInside()
+                break
+            if isinstance(panel, fpb.FoldPanelItem):
+                panel.ResizePanel()
+            elif isinstance(panel, fpb.FoldPanelBar):
+                height = panel.GetPanelsLength(0, 0)[2]
+                # Let captions shrink to the viewport when the scrollbar appears.
+                panel.SetMinSize((0, height))
+                panel.SetSize((-1, height))
+            elif panel.GetSizer() is not None:
+                panel.GetSizer().SetSizeHints(panel)
+                panel.GetSizer().Fit(panel)
+            panel = panel.GetParent()
 
     def OnCloseProject(self):
         self.tracker.ResetTrackerFiducials()
@@ -2316,9 +2349,7 @@ class ControlPanel(wx.Panel):
 
         self.target_selected = False
 
-        scroll_panel_size = wx.Size(-1, 150) if sys.platform != "win32" else wx.Size(-1, 230)
-        scroll_panel = scrolled.ScrolledPanel(self, -1, size=scroll_panel_size)
-        scroll_panel.SetupScrolling(scroll_x=False, scroll_y=True)
+        scroll_panel = wx.Panel(self, -1)
         self.scroll_panel = scroll_panel
 
         # Toggle button for neuronavigation
@@ -2982,8 +3013,11 @@ class ControlPanel(wx.Panel):
             for p in self.robot_panels.values():
                 p.ShowLabel(True)
 
-        self.scroll_panel.Layout()
-        self.Layout()
+        self.scroll_panel.InvalidateBestSize()
+        self.scroll_panel.GetSizer().Fit(self.scroll_panel)
+        self.sizer.SetSizeHints(self)
+        self.sizer.Fit(self)
+        Publisher.sendMessage("Update navigation panel")
         self.Refresh()
 
 
@@ -3122,7 +3156,7 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
         # The marker list height is set to 120 pixels (accommodating 4 markers) if the screen height is
         # at most 1080 pixels (a commonly used height in laptops). Otherwise, the height grows linearly with
         # the screen height.
-        marker_list_height = max(120, int(screen_height / 5))
+        marker_list_height = 120 if screen_height <= 1080 else int(screen_height / 5)
         self.marker_list_height = marker_list_height
 
         marker_list_ctrl = wx.ListCtrl(

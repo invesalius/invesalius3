@@ -131,7 +131,6 @@ class InnerTaskPanel(wx.Panel):
         main_sizer = wx.BoxSizer(wx.VERTICAL)
         main_sizer.Add(txt_sizer, 0, wx.GROW | wx.EXPAND | wx.LEFT | wx.RIGHT, 5)
         main_sizer.Add(fold_panel, 1, wx.GROW | wx.EXPAND | wx.LEFT | wx.RIGHT, 5)
-        main_sizer.AddSpacer(5)
         main_sizer.Fit(self)
 
         self.SetSizerAndFit(main_sizer)

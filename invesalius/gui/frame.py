@@ -298,8 +298,8 @@ class Frame(wx.Frame):
             .Name("Tasks")
             .CaptionVisible(False)
             .Left()
-            .BestSize((385, -1))
-            .MinSize((385, -1))
+            .BestSize(task_panel.GetMinSize())
+            .MinSize(task_panel.GetMinSize())
             .CloseButton(False)
             .Layer(0),
         )
@@ -944,6 +944,9 @@ class Frame(wx.Frame):
         Publisher.sendMessage(
             "Set navigation mode", status=status, markers=markers, main_coil=main_coil
         )
+        task_pane = self.aui_manager.GetPane("Tasks")
+        task_pane.MinSize(task_pane.window.GetMinSize())
+        self.aui_manager.Update()
         if not status:
             Publisher.sendMessage("Remove sensors ID")
 
