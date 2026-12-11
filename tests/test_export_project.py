@@ -1,14 +1,13 @@
 import argparse
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import nibabel as nib
 import numpy as np
 import pytest
 
-# slice_ has to be imported before project, otherwise they fail on a circular import.
-from invesalius.data.slice_ import Slice  # noqa: F401
+from invesalius.control import Controller
 from invesalius.project import Project
 from invesalius.session import Session
 
@@ -94,3 +93,30 @@ def test_check_for_export_fails_on_unknown_extension(
     assert "Unsupported export format" in output
     assert "Saved" not in output
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("extension", [".nii", ".nii.gz"])
+def test_export_multiple_nifti_masks_preserves_destination(tmp_path: Path, extension: str) -> None:
+    destination = tmp_path / "case.nii.review"
+    destination.mkdir()
+    output = destination / f"out.nii.review{extension}"
+    masks = {
+        index: SimpleNamespace(name=name, matrix=np.ones((3, 4, 5), dtype=np.uint8))
+        for index, name in enumerate(("Mask 1", "Mask 1 copy"))
+    }
+    slice_ = SimpleNamespace(spacing=(1.0, 1.0, 2.0), do_threshold_to_all_slices=Mock())
+
+    with (
+        patch("invesalius.control.dialogs.MaskProgressDialog") as progress_dialog,
+        patch("invesalius.control.dialogs.ErrorMessageBox") as error_dialog,
+        patch.object(Project, "GetMask", side_effect=masks.get),
+    ):
+        progress_dialog.return_value.WasCancelled.return_value = False
+        Controller.OnExportMaskNifti(SimpleNamespace(Slice=slice_), list(masks), str(output))
+
+    error_dialog.assert_not_called()
+    assert set(tmp_path.iterdir()) == {destination}
+    expected = {destination / f"out.nii.review_{mask.name}{extension}" for mask in masks.values()}
+    assert set(destination.iterdir()) == expected
+    for path in expected:
+        assert nib.load(path).shape == (4, 3, 2)
