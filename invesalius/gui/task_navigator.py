@@ -2591,6 +2591,7 @@ class ControlPanel(wx.Panel):
         Publisher.subscribe(self.UpdateNavigationStatus, "Navigation status")
 
         Publisher.subscribe(self.OnRobotAdded, "Robot added")
+        Publisher.subscribe(self.OnRobotConnectionChanged, "Enable robot")
 
         Publisher.subscribe(self.UpdateTractsVisualization, "Update tracts visualization")
 
@@ -3006,6 +3007,8 @@ class ControlPanel(wx.Panel):
     def OnRobotAdded(self, robot):
         show_labels = len(self.robot_panels) > 0
         panel = RobotButtonsPanel(self.scroll_panel, robot, self.navigation, show_label=show_labels)
+        panel.Show(robot.IsConnected())
+        panel.UpdateRobotButtons()
         self.robot_panels[robot.robot_id] = panel
         self.robots_sizer.Add(panel, 0, wx.ALIGN_CENTER_HORIZONTAL | wx.BOTTOM, 10)
 
@@ -3013,6 +3016,14 @@ class ControlPanel(wx.Panel):
             for p in self.robot_panels.values():
                 p.ShowLabel(True)
 
+        self.LayoutRobotPanels()
+
+    def OnRobotConnectionChanged(self, enabled=False, robot_id=None):
+        panel = self.robot_panels.get(robot_id)
+        if panel is not None and panel.Show(panel.robot.IsConnected()):
+            self.LayoutRobotPanels()
+
+    def LayoutRobotPanels(self):
         self.scroll_panel.InvalidateBestSize()
         self.scroll_panel.GetSizer().Fit(self.scroll_panel)
         self.sizer.SetSizeHints(self)
