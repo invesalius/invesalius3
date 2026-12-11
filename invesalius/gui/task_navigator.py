@@ -3151,12 +3151,7 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
         sizer_main_coil = wx.FlexGridSizer(rows=1, cols=1, hgap=5, vgap=5)
         sizer_main_coil.Add(select_main_coil)
 
-        screen_width, screen_height = wx.DisplaySize()
-
-        # The marker list height is set to 120 pixels (accommodating 4 markers) if the screen height is
-        # at most 1080 pixels (a commonly used height in laptops). Otherwise, the height grows linearly with
-        # the screen height.
-        marker_list_height = 120 if screen_height <= 1080 else int(screen_height / 5)
+        marker_list_height = self.FromDIP(120)
         self.marker_list_height = marker_list_height
 
         marker_list_ctrl = wx.ListCtrl(
@@ -3273,6 +3268,30 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
 
         self.SetSizer(group_sizer)
         self.Update()
+
+        viewport = self.GetParent()
+        while viewport is not None and not isinstance(viewport, scrolled.ScrolledPanel):
+            viewport = viewport.GetParent()
+        if viewport is not None:
+            viewport.Bind(wx.EVT_SIZE, self.OnViewportSize)
+        Publisher.subscribe(self.UpdateListSize, "Update navigation panel")
+        wx.CallAfter(self.UpdateListSize)
+
+    def OnViewportSize(self, evt):
+        evt.Skip()
+        wx.CallAfter(self.UpdateListSize)
+
+    def UpdateListSize(self):
+        if not self:
+            return
+        height = max(self.FromDIP(120), self.GetTopLevelParent().GetClientSize().height // 5)
+        if height == self.marker_list_height:
+            return
+        self.marker_list_height = height
+        if self.brain_targets_list_ctrl.IsShown():
+            height //= 2
+        self.ResizeListCtrl(height)
+        Publisher.sendMessage("Update navigation panel")
 
     # Required function for sorting the marker list
     def GetListCtrl(self):
@@ -3857,11 +3876,10 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
             )
         Publisher.sendMessage("Update brain targets", brain_targets=brain_targets)
 
-    def ResizeListCtrl(self, width):
-        self.brain_targets_list_ctrl.SetMinSize((self.marker_list_ctrl.GetSize()[0], width))
-        self.marker_list_ctrl.SetMinSize((self.marker_list_ctrl.GetSize()[0], width))
-        self.brain_targets_list_ctrl.SetSize((self.marker_list_ctrl.GetSize()[0], width))
-        self.marker_list_ctrl.SetSize((self.marker_list_ctrl.GetSize()[0], width))
+    def ResizeListCtrl(self, height):
+        for ctrl in (self.marker_list_ctrl, self.brain_targets_list_ctrl):
+            ctrl.SetMinSize((0, height))
+            ctrl.SetSize((-1, height))
 
     def __restore_default_marker_view(self):
         """
@@ -3915,7 +3933,7 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
             Publisher.sendMessage("Set vector field assembly visibility", enabled=True)
             self.populate_sub_list(marker.brain_target_list)
             self.brain_targets_list_ctrl.Show()
-            width = self.marker_list_height / 2
+            height = self.marker_list_height // 2
             Publisher.sendMessage(
                 "Redraw MEP mapping from brain targets",
                 marker_target=marker,
@@ -3924,8 +3942,8 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
         else:
             Publisher.sendMessage("Set vector field assembly visibility", enabled=False)
             self.brain_targets_list_ctrl.Hide()
-            width = self.marker_list_height
-        self.ResizeListCtrl(width)
+            height = self.marker_list_height
+        self.ResizeListCtrl(height)
         Publisher.sendMessage("Update navigation panel")
         self.Update()
 

@@ -177,6 +177,8 @@ class Frame(wx.Frame):
         Bind normal events from wx (except pubsub related).
         """
         self.Bind(wx.EVT_SIZE, self.OnSize)
+        self.Bind(wx.EVT_DPI_CHANGED, self.OnDisplayMetricsChanged)
+        self.Bind(wx.EVT_DISPLAY_CHANGED, self.OnDisplayMetricsChanged)
         self.Bind(wx.EVT_IDLE, self.OnIdle)
 
         # Bind all menu events to the OnMenuClick handler
@@ -949,6 +951,19 @@ class Frame(wx.Frame):
         self.aui_manager.Update()
         if not status:
             Publisher.sendMessage("Remove sensors ID")
+
+    def OnDisplayMetricsChanged(self, evt):
+        evt.Skip()
+        wx.CallAfter(self.UpdateDisplayMetrics)
+
+    def UpdateDisplayMetrics(self):
+        if not self:
+            return
+        Publisher.sendMessage("Update navigation panel")
+        task_pane = self.aui_manager.GetPane("Tasks")
+        task_pane.window.UpdateMinimumWidth()
+        task_pane.MinSize(task_pane.window.GetMinSize())
+        self.aui_manager.Update()
 
     def OnSize(self, evt):
         """

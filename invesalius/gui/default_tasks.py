@@ -128,12 +128,15 @@ class Panel(wx.Panel):
 
         # self.SetSizerAndFit(sizer)
         self.SetSizer(sizer)
-        self.SetMinSize((max(385, sizer.GetMinSize().width), -1))
+        self.UpdateMinimumWidth()
         self.Layout()
         self.__bind_events()
 
     def __bind_events(self):
         Publisher.subscribe(self.SetNavigationMode, "Set navigation mode")
+
+    def UpdateMinimumWidth(self):
+        self.SetMinSize((max(self.FromDIP(385), self.GetSizer().GetMinSize().width), -1))
 
     def SetNavigationMode(self, status, markers=(), main_coil=None):
         # Stop tracking while its controls and callbacks still exist, before
@@ -152,7 +155,7 @@ class Panel(wx.Panel):
         self.uppertaskpanel.Destroy()
         self.uppertaskpanel = UpperTaskPanel(self)
         self.gbs.Add(self.uppertaskpanel, (0, 0), flag=wx.EXPAND)
-        self.SetMinSize((max(385, self.GetSizer().GetMinSize().width), -1))
+        self.UpdateMinimumWidth()
         self.Layout()
         self.Refresh()
         project_status = session.GetConfig("project_status")
@@ -387,6 +390,8 @@ class UpperTaskPanel(wx.Panel):
             return
         bar = self.fold_panel
         bar.SetMinSize((0, 0))
+        scrollbar_width = wx.SystemSettings.GetMetric(wx.SYS_VSCROLL_X, self)
+        self.SetMinSize((self.FromDIP(385) + scrollbar_width, 0))
         self.Layout()
         available = bar.GetClientSize().height - sum(
             bar.GetFoldPanel(i).GetCaptionLength() for i in range(len(self.section_contents))
