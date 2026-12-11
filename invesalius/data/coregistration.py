@@ -482,7 +482,7 @@ class CoordinateCorregistrate(threading.Thread):
                     m_img_flip[1, -1] = -m_img_flip[1, -1]
 
                 if can_push_tracts and not self.navigation.e_field_loaded:
-                    self.coord_tracts_queue.put_nowait(m_img_flip)
+                    self.coord_tracts_queue.put_nowait((m_img_flip, m_img))
                 if can_push_efield:
                     self.efield_queue.put_nowait([m_img, coord, efield_revision])
             except queue.Full:

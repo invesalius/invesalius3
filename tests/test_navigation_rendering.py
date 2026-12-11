@@ -15,6 +15,7 @@ def test_dispatch_limits_slice_updates_and_yields_after_slow_frames(
     monkeypatch, duration, slice_render
 ):
     state = SimpleNamespace(view_tracts=False, peel_loaded=False, _dispatch_pending=True)
+    state.event = threading.Event()
     send = Mock()
     monkeypatch.setattr(navigation.Publisher, "sendMessage", send)
     monkeypatch.setattr(navigation.time, "monotonic", Mock(side_effect=[1.0, 1.0 + duration]))
