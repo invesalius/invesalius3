@@ -666,6 +666,12 @@ class SubpartSegmentProcess(SegmentProcess):
                 sid = "subject"
                 pred_name = "mri/aparc.DKTatlas+aseg.deep.mgz"
 
+                device = self.device_id if self.use_gpu else "cpu"
+                # On MPS, torch 2.9-2.11 can't add float32 logits into the float16
+                # view-aggregation buffer, so aggregate on CPU. Apple GPUs share
+                # memory with the CPU, so this costs little.
+                viewagg_device = "cpu" if device == "mps" else device
+
                 args = {
                     "orig_name": temp_img_file,
                     "out_dir": Path(temp_output_dir),
@@ -675,8 +681,8 @@ class SubpartSegmentProcess(SegmentProcess):
                     "ckpt_cor": model_paths["coronal"],
                     "ckpt_sag": model_paths["sagittal"],
                     "lut": self.lut_file,
-                    "device": self.device_id if self.use_gpu else "cpu",
-                    "viewagg_device": self.device_id if self.use_gpu else "cpu",
+                    "device": device,
+                    "viewagg_device": viewagg_device,
                     "batch_size": 6,
                     "threads": 4,
                     "backend": self.backend.lower(),
