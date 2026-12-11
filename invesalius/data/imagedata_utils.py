@@ -139,6 +139,22 @@ def read_dcm_slice_as_np2(filename, resolution_percentage=1.0):
     return output
 
 
+def get_dicom_slice_direction(files):
+    """
+    Vector from the position of the first DICOM file to the position of the last one, or None if
+    there is only one position.
+    """
+    origins = []
+    for filename in (files[0], files[-1]):
+        reader = gdcm.ImageReader()
+        reader.SetFileName(filename)
+        if not reader.Read():
+            return None
+        origins.append(reader.GetImage().GetOrigin())
+    direction = np.subtract(origins[1], origins[0])
+    return direction if np.any(direction) else None
+
+
 def FixGantryTilt(matrix, spacing, tilt):
     """
     Fix gantry tilt given a vtkImageData and the tilt value. Return new
