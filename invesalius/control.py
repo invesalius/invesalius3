@@ -33,6 +33,7 @@ import invesalius.data.slice_ as sl
 import invesalius.data.surface as srf
 import invesalius.data.transformations as tr
 import invesalius.data.volume as volume
+import invesalius.data.voxel_orientation as voxel_orientation
 import invesalius.data.vtk_utils as vtk_utils
 import invesalius.gui.dialogs as dialog
 import invesalius.gui.dialogs as dialogs
@@ -73,6 +74,8 @@ class Controller:
         # TIFF uCT = 2
         self.img_type = 0
         self.affine = np.identity(4)
+        # Axis codes of the last DICOM matrix opened, see data/voxel_orientation.py
+        self.matrix_axcodes = None
 
         self.measure_manager = measures.MeasurementManager()
 
@@ -1039,6 +1042,7 @@ class Controller:
         proj.dicom_sample = dicom
         proj.original_orientation = name_to_const[dicom.image.orientation_label]
         proj.patient_orientation = dicom.acquisition.patient_orientation
+        proj.matrix_axcodes = self.matrix_axcodes
         # Forcing to Axial
         #  proj.original_orientation = const.AXIAL
         proj.window = float(dicom.image.window)
@@ -1076,6 +1080,7 @@ class Controller:
         # proj.dicom_sample = dicom
 
         proj.original_orientation = name_to_const[orientation.upper()]
+        proj.matrix_axcodes = None
         proj.window = float(matrix.max())
         proj.level = float(matrix.max() / 4)
 
@@ -1107,6 +1112,7 @@ class Controller:
         orientation = "CORONAL"
 
         proj.original_orientation = name_to_const[orientation]
+        proj.matrix_axcodes = voxel_orientation.NIFTI_AXCODES
 
         proj.window = self.Slice.window_width
         proj.level = self.Slice.window_level
@@ -1194,6 +1200,7 @@ class Controller:
             proj.level = window_level
 
             proj.original_orientation = name_to_const[orientation]
+            proj.matrix_axcodes = None
 
             proj.threshold_range = int(matrix.min()), int(matrix.max())
             proj.spacing = self.Slice.spacing
@@ -1388,6 +1395,11 @@ class Controller:
             self.matrix, scalar_range, self.filename = image_utils.dcm2memmap(
                 filelist, size, orientation, resolution_percentage
             )
+            self.matrix_axcodes = voxel_orientation.from_dicom(
+                dicom.acquisition.patient_orientation,
+                orientation,
+                image_utils.get_dicom_slice_direction(filelist),
+            )
 
             if orientation == "AXIAL":
                 spacing = xyspacing[0], xyspacing[1], zspacing
@@ -1399,6 +1411,8 @@ class Controller:
             self.matrix, scalar_range, spacing, self.filename = image_utils.dcmmf2memmap(
                 filelist[0], orientation
             )
+            # The order of the frames is not known
+            self.matrix_axcodes = None
 
         self.Slice = sl.Slice()
         self.Slice.matrix = self.matrix
