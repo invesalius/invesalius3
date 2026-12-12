@@ -33,22 +33,41 @@ def test_set_and_get_config():
     assert session.GetConfig("debug") == True
 
 
-def test_write_config_file(mocker):
-    import invesalius.session as ses_module
-
-    mock_file = mock_open()
-    mocker.patch("builtins.open", mock_file)
-    mocker.patch("pathlib.Path.mkdir")
-    mock_json_dump = mocker.patch("json.dump")
-    session._config = {"debug": True, "language": "en", "file_logging": 1}
+def test_write_config_file(monkeypatch, tmp_path):
+    config = {"debug": True, "language": "en", "file_logging": 1}
+    monkeypatch.setattr(session, "_config", config)
     session.WriteConfigFile()
-    mock_file.assert_called_once_with(Path(ses_module.CONFIG_PATH), "w")
-    mock_json_dump.assert_called_once_with(
-        {"debug": True, "language": "en", "file_logging": 1},
-        mock_file(),
-        sort_keys=True,
-        indent=4,
-    )
+    assert json.loads((tmp_path / "config.json").read_text()) == config
+
+
+@pytest.mark.parametrize(
+    "filename, write_method",
+    [("config.json", "WriteConfigFile"), ("state.json", "WriteStateFile")],
+)
+@pytest.mark.parametrize("failure_stage", ["serialize", "replace"])
+def test_failed_session_write_preserves_previous_json(tmp_path, monkeypatch, filename, write_method, failure_stage):
+    target = tmp_path / filename
+    previous = b'{"last_good": true}'
+    target.write_bytes(previous)
+
+    def fail_after_partial_write(data, stream, **kwargs):
+        stream.write('{"partial":')
+        raise OSError("simulated save failure")
+
+    def reject_replace(source, destination):
+        assert Path(source).parent == destination.parent == tmp_path
+        raise OSError("simulated save failure")
+
+    if failure_stage == "serialize":
+        monkeypatch.setattr(json, "dump", fail_after_partial_write)
+    else:
+        monkeypatch.setattr(os, "replace", reject_replace)
+
+    with pytest.raises(OSError, match="simulated save failure"):
+        getattr(session, write_method)()
+
+    assert target.read_bytes() == previous
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def test_create_config(mocker):
@@ -87,30 +106,17 @@ def test_read_state(mocker):
     assert success is True
 
 
-def test_create_state(mocker):
-    import invesalius.session as ses_module
-
-    mock_state_json = mock_open()
-    mocker.patch("builtins.open", mock_state_json)
-    mocker.patch("pathlib.Path.mkdir")
-    mock_json_dump = mocker.patch("json.dump")
+def test_create_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(session, "_state", {"old": True})
     session.CreateState()
-    mock_state_json.assert_called_once_with(Path(ses_module.STATE_PATH), "w")
-    mock_json_dump.assert_called_once_with({}, mock_state_json(), sort_keys=True, indent=4)
+    assert json.loads((tmp_path / "state.json").read_text()) == {}
 
 
-def test_set_and_get_state(mocker):
-    import invesalius.session as ses_module
-
-    mock_file = mock_open()
-    mocker.patch("builtins.open", mock_file)
-    mocker.patch("pathlib.Path.mkdir")
-    mock_json = mocker.patch("json.dump")
+def test_set_and_get_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(session, "_state", {})
     session.SetState("test_key", "test_value")
-    mock_file.assert_called_once_with(Path(ses_module.STATE_PATH), "w")
-    mock_json.assert_called_once_with(
-        {"test_key": "test_value"}, mock_file(), sort_keys=True, indent=4
-    )
+    assert session.GetState("test_key") == "test_value"
+    assert json.loads((tmp_path / "state.json").read_text()) == {"test_key": "test_value"}
 
 
 def test_delete_state_file(mocker):

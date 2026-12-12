@@ -350,8 +350,23 @@ class Session(metaclass=Singleton):
     def _write_to_json(self, config_dict: dict, config_filename: "str | Path") -> None:
         config_path = Path(config_filename)
         config_path.parent.mkdir(parents=True, exist_ok=True)  # Ensure parent dir exists
-        with open(config_path, "w") as config_file:
-            json.dump(config_dict, config_file, sort_keys=True, indent=4)
+        staging_path = None
+        try:
+            # Close the staged file before replacing the destination (required on Windows).
+            with tempfile.NamedTemporaryFile(
+                mode="w", dir=config_path.parent, prefix=f".{config_path.name}.", delete=False
+            ) as config_file:
+                staging_path = Path(config_file.name)
+                json.dump(config_dict, config_file, sort_keys=True, indent=4)
+
+            os.replace(staging_path, config_path)
+        except BaseException:
+            if staging_path is not None:
+                try:
+                    staging_path.unlink()
+                except OSError:
+                    pass
+            raise
 
     def _add_to_recent_projects(self, item: Tuple[str, str]) -> None:
         import invesalius.constants as const
