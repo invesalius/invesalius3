@@ -116,3 +116,12 @@ def test_set_tracker(mocker, tracker):
 def test_get_tracker_id(tracker):
     tracker.tracker_id = const.DEBUGTRACKAPPROACH
     assert tracker.GetTrackerId() == const.DEBUGTRACKAPPROACH
+
+
+def test_get_coordinates_without_tracker():
+    coord, marker_visibilities = dco.GetCoordinatesForThread(
+        None, const.SELECT, const.DEFAULT_REF_MODE
+    )
+
+    assert coord is None
+    assert marker_visibilities is None
