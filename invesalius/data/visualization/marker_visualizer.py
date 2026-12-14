@@ -161,6 +161,8 @@ class MarkerVisualizer:
         self.is_target_mode = enabled
 
     def UpdateVectorFieldAssemblyVisibility(self, enabled=False):
+        if self.vector_field_assembly.GetVisibility() == enabled:
+            return
         self.vector_field_assembly.SetVisibility(enabled)
         # If not navigating, render the scene.
         if not self.is_navigating:

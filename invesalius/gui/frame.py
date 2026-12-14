@@ -959,7 +959,7 @@ class Frame(wx.Frame):
     def UpdateDisplayMetrics(self):
         if not self:
             return
-        Publisher.sendMessage("Update navigation panel")
+        Publisher.sendMessage("Resize navigation panel")
         task_pane = self.aui_manager.GetPane("Tasks")
         task_pane.window.UpdateMinimumWidth()
         task_pane.MinSize(task_pane.window.GetMinSize())
