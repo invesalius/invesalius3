@@ -213,6 +213,7 @@ class Viewer(wx.Panel):
         # All renderers and image actors in this viewer
         self.slice_data_list = []
         self.slice_data = None
+        self._reposition_timer = None
 
         self.slice_actor = None
         self.interpolation_slice_status = False
@@ -1166,10 +1167,9 @@ class Viewer(wx.Panel):
         """
         Handle window resize events to maintain proper fit.
         """
-        if self.slice_data:
-            wx.CallAfter(self.Reposition, self.slice_data)
         if evt:
             evt.Skip()
+        self._deferred_reposition()
 
     def _deferred_reposition(self):
         """
@@ -1180,11 +1180,12 @@ class Viewer(wx.Panel):
         incorrect camera positioning. Uses a timer to ensure AUI pane layout
         is completely finished before repositioning.
         """
-        if self.slice_data:
-            # Use a timer with a small delay to ensure AUI manager has
-            # completely finished laying out panes. CallAfter alone is not
-            # sufficient as the AUI manager may still be adjusting dimensions.
-            wx.CallLater(100, self._do_reposition)
+        if not self or not self.slice_data:
+            return
+        if self._reposition_timer is None:
+            self._reposition_timer = wx.CallLater(100, self._do_reposition)
+        else:
+            self._reposition_timer.Start()
 
     def _do_reposition(self):
         """
@@ -1193,15 +1194,14 @@ class Viewer(wx.Panel):
         This is called after a delay to ensure the viewport has its final
         dimensions from the AUI manager.
         """
-        if self.slice_data:
+        self._reposition_timer = None
+        if self and self.slice_data:
             # Force a layout update to ensure dimensions are current
             self.Layout()
             self.Update()
 
             # Now reposition with correct viewport size
             self.Reposition(self.slice_data)
-            if not self.nav_status:
-                self.UpdateRender()
 
     def __bind_events_wx(self):
         self.scroll.Bind(wx.EVT_SCROLL, self.OnScrollBar)

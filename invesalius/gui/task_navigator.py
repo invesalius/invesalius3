@@ -3151,7 +3151,9 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
         sizer_main_coil = wx.FlexGridSizer(rows=1, cols=1, hgap=5, vgap=5)
         sizer_main_coil.Add(select_main_coil)
 
-        marker_list_height = self.FromDIP(120)
+        marker_list_height = max(
+            self.FromDIP(120), self.GetTopLevelParent().GetClientSize().height // 5
+        )
         self.marker_list_height = marker_list_height
 
         marker_list_ctrl = wx.ListCtrl(
@@ -3207,7 +3209,7 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
 
         # Sub List Control
         brain_targets_list_ctrl = wx.ListCtrl(
-            self, style=wx.LC_REPORT, size=wx.Size(0, marker_list_height)
+            self, style=wx.LC_REPORT, size=wx.Size(0, marker_list_height // 2)
         )
         brain_targets_list_ctrl.InsertColumn(const.BRAIN_ID_COLUMN, "#")
         brain_targets_list_ctrl.SetColumnWidth(const.BRAIN_ID_COLUMN, 26)
@@ -3269,17 +3271,7 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
         self.SetSizer(group_sizer)
         self.Update()
 
-        viewport = self.GetParent()
-        while viewport is not None and not isinstance(viewport, scrolled.ScrolledPanel):
-            viewport = viewport.GetParent()
-        if viewport is not None:
-            viewport.Bind(wx.EVT_SIZE, self.OnViewportSize)
-        Publisher.subscribe(self.UpdateListSize, "Update navigation panel")
-        wx.CallAfter(self.UpdateListSize)
-
-    def OnViewportSize(self, evt):
-        evt.Skip()
-        wx.CallAfter(self.UpdateListSize)
+        Publisher.subscribe(self.UpdateListSize, "Resize navigation panel")
 
     def UpdateListSize(self):
         if not self:
@@ -3288,9 +3280,12 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
         if height == self.marker_list_height:
             return
         self.marker_list_height = height
-        if self.brain_targets_list_ctrl.IsShown():
-            height //= 2
-        self.ResizeListCtrl(height)
+        for ctrl, ctrl_height in (
+            (self.marker_list_ctrl, height),
+            (self.brain_targets_list_ctrl, height // 2),
+        ):
+            ctrl.SetMinSize((0, ctrl_height))
+            ctrl.SetSize((-1, ctrl_height))
         Publisher.sendMessage("Update navigation panel")
 
     # Required function for sorting the marker list
@@ -3876,26 +3871,17 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
             )
         Publisher.sendMessage("Update brain targets", brain_targets=brain_targets)
 
-    def ResizeListCtrl(self, height):
-        for ctrl in (self.marker_list_ctrl, self.brain_targets_list_ctrl):
-            ctrl.SetMinSize((0, height))
-            ctrl.SetSize((-1, height))
-
     def __restore_default_marker_view(self):
         """
         Restore the marker list to its default view state.
 
-        This hides the brain targets list, disables the vector field assembly,
-        and resizes the marker list control to full height. Called when all
-        markers are deleted or when the last marker with brain targets is removed.
+        This hides the brain targets list and disables the vector field assembly.
         """
         self.currently_focused_marker = None
         Publisher.sendMessage("Set vector field assembly visibility", enabled=False)
         self.brain_targets_list_ctrl.DeleteAllItems()
-        self.brain_targets_list_ctrl.Hide()
-        self.ResizeListCtrl(self.marker_list_height)
-        Publisher.sendMessage("Update navigation panel")
-        self.Update()
+        if self.brain_targets_list_ctrl.Hide():
+            Publisher.sendMessage("Update navigation panel")
 
     # Called when a marker on the list gets the focus by the user left-clicking on it.
     def OnMarkerFocused(self, evt):
@@ -3928,12 +3914,9 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
 
         self.currently_focused_marker = marker
         self.markers.SelectMarker(marker_id)
-        self.brain_targets_list_ctrl.DeleteAllItems()
         if marker.brain_target_list:
             Publisher.sendMessage("Set vector field assembly visibility", enabled=True)
             self.populate_sub_list(marker.brain_target_list)
-            self.brain_targets_list_ctrl.Show()
-            height = self.marker_list_height // 2
             Publisher.sendMessage(
                 "Redraw MEP mapping from brain targets",
                 marker_target=marker,
@@ -3941,11 +3924,9 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
             )
         else:
             Publisher.sendMessage("Set vector field assembly visibility", enabled=False)
-            self.brain_targets_list_ctrl.Hide()
-            height = self.marker_list_height
-        self.ResizeListCtrl(height)
-        Publisher.sendMessage("Update navigation panel")
-        self.Update()
+            self.brain_targets_list_ctrl.DeleteAllItems()
+        if self.brain_targets_list_ctrl.Show(bool(marker.brain_target_list)):
+            Publisher.sendMessage("Update navigation panel")
 
     # Called when a marker on the list loses the focus by the user left-clicking on another marker.
     #

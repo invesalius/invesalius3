@@ -360,16 +360,12 @@ class UpperTaskPanel(wx.Panel):
             scrollbar_width = wx.SystemSettings.GetMetric(wx.SYS_VSCROLL_X, self)
             min_width = max(self.FromDIP(385), sizer.GetMinSize().width) + scrollbar_width
             self.SetMinSize((min_width, 0))
-            self.fold_panel.Bind(fpb.EVT_CAPTIONBAR, self.OnNavigationFold)
+            self._navigation_resize_timer = None
             self.Bind(wx.EVT_SIZE, self.OnNavigationResize)
-            Publisher.subscribe(self.LayoutNavigationSections, "Update navigation panel")
+            Publisher.subscribe(self.LayoutNavigationSections, "Resize navigation panel")
             wx.CallAfter(self.LayoutNavigationSections)
         else:
             self.fold_panel.Expand(self.fold_panel.GetFoldPanel(0))
-
-    def OnNavigationFold(self, evt):
-        evt.Skip()
-        wx.CallAfter(Publisher.sendMessage, "Update navigation panel")
 
     def OnSectionMouseWheel(self, evt, content):
         if evt.GetWheelAxis() != wx.MOUSE_WHEEL_VERTICAL:
@@ -383,7 +379,15 @@ class UpperTaskPanel(wx.Panel):
 
     def OnNavigationResize(self, evt):
         evt.Skip()
-        self.LayoutNavigationSections()
+        if self._navigation_resize_timer is None:
+            self._navigation_resize_timer = wx.CallLater(60, self.ResizeNavigationPanel)
+        else:
+            self._navigation_resize_timer.Start()
+
+    def ResizeNavigationPanel(self):
+        self._navigation_resize_timer = None
+        if self:
+            Publisher.sendMessage("Resize navigation panel")
 
     def LayoutNavigationSections(self):
         if not self:
