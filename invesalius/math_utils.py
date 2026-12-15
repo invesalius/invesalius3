@@ -28,7 +28,9 @@ def calculate_angle(v1: Tuple[float, ...], v2: Tuple[float, ...]) -> float:
     90.0
     """
     cos_ = np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2))
-    angle = math.degrees(math.acos(cos_))
+    # Rounding can push the cosine slightly outside [-1, 1] for (anti)parallel
+    # vectors, which would make acos raise a math domain error.
+    angle = math.degrees(math.acos(min(1.0, max(-1.0, cos_))))
     return angle
 
 

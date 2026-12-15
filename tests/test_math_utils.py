@@ -54,3 +54,10 @@ def test_inner1d():
     a = np.arange(9).reshape(3, 3)
     b = np.arange(9).reshape(3, 3)
     np.testing.assert_array_equal(inner1d(a, b), np.array([5, 50, 149]))
+
+
+def test_calculate_angle_parallel_vectors_do_not_raise():
+    # Rounding can push the cosine slightly past 1 for parallel vectors.
+    v = (1.2345678901234567, 9.87654321098765, 3.3333333333333335)
+    assert calculate_angle(v, tuple(2.7 * x for x in v)) == pytest.approx(0.0, abs=1e-3)
+    assert calculate_angle(v, tuple(-2.7 * x for x in v)) == pytest.approx(180.0, abs=1e-3)
