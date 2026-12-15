@@ -2193,6 +2193,10 @@ msgstr ""
 msgid "Configuring tracker ..."
 msgstr ""
 
+#: invesalius/navigation/tracker.py:119
+msgid "Trying to connect to the tracking device..."
+msgstr "A tentar ligar ao dispositivo de rastreamento..."
+
 #: task_navigator.py:481
 msgid "Disconnecting tracker..."
 msgstr ""

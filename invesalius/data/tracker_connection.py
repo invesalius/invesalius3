@@ -16,6 +16,7 @@
 #    PARTICULAR. Consulte a Licenca Publica Geral GNU para obter mais
 #    detalhes.
 # --------------------------------------------------------------------------
+import operator
 import os
 import sys
 
@@ -136,13 +137,31 @@ class OptitrackTrackerConnection(TrackerConnection):
         dialog.Destroy()
         return success
 
-    def Connect(self):
+    def Connect(self, run_connection=operator.call):
         assert self.configuration is not None, "No configuration defined"
 
         self.connection = None
         self.coil_names = []
         self.coil_count = None
 
+        connection = run_connection(self._initialize)
+        if connection is None:
+            return
+
+        if not self.ValidateCoilCount():
+            try:
+                connection.Close()
+            except Exception as error:
+                print(f"Could not close the rejected OptiTrack connection: {error}")
+            self.coil_names = []
+            return
+
+        run_connection(connection.Run)  # Update the cameras before reading coordinates.
+        self.configuration["coil_names"] = list(self.coil_names)
+        self.connection = connection
+        self.lib_mode = "wrapper"
+
+    def _initialize(self):
         if sys.platform == "win32":
             from ctypes import byref, c_int, windll
 
@@ -155,32 +174,16 @@ class OptitrackTrackerConnection(TrackerConnection):
         import optitrack
 
         connection = optitrack.optr()
-
         calibration = self.configuration["calibration"]
         user_profile = self.configuration["user_profile"]
-
-        if connection.Initialize(calibration, user_profile) == 0:
-            self.coil_count = int(connection.getCoilCount())
-            self.coil_names = [name.strip() for name in connection.getCoilNames()]
-
-            if not self.ValidateCoilCount():
-                try:
-                    connection.Close()
-                except Exception as error:
-                    print(f"Could not close the rejected OptiTrack connection: {error}")
-                self.coil_names = []
-                return
-
-            connection.Run()  # Runs 'Run' function once to update cameras.
-            self.configuration["coil_names"] = list(self.coil_names)
-            lib_mode = "wrapper"
-
-            self.connection = connection
-        else:
+        if connection.Initialize(calibration, user_profile) != 0:
             print("Could not connect to Optitrack tracker.")
-            lib_mode = "error"
+            self.lib_mode = "error"
+            return None
 
-        self.lib_mode = lib_mode
+        self.coil_count = int(connection.getCoilCount())
+        self.coil_names = [name.strip() for name in connection.getCoilNames()]
+        return connection
 
     def ValidateCoilCount(self) -> bool:
         """Validate a restored selection or select coils for a new configuration."""
@@ -315,29 +318,29 @@ class PolhemusTrackerConnection(TrackerConnection):
     #   the COM port, and a serial connection is attempted. Unfortunately, that requires
     #   some additional logic in Connect function to support connecting with preset configuration
     #   (namely, by setting 'reconfigure' to False.)
-    def Connect(self, reconfigure):
+    def Connect(self, reconfigure, run_connection=operator.call):
         connection = None
         try:
-            connection = self.PolhemusWrapperConnection()
-            lib_mode = "wrapper"
+            connection, lib_mode = run_connection(self._connect_wrapper_or_usb)
             if not connection:
-                print("Could not connect with Polhemus wrapper, trying USB connection...")
-
-                connection = self.PolhemusUSBConnection()
-                lib_mode = "usb"
-                if not connection:
-                    print("Could not connect with Polhemus USB, trying serial connection...")
-
-                    if reconfigure:
-                        self.ConfigureCOMPort()
-                    connection = self.PolhemusSerialConnection()
-                    lib_mode = "serial"
+                print("Could not connect with Polhemus USB, trying serial connection...")
+                if reconfigure:
+                    self.ConfigureCOMPort()
+                connection = run_connection(self.PolhemusSerialConnection)
+                lib_mode = "serial"
         except Exception:
             lib_mode = "error"
             print("Could not connect to Polhemus by any method.")
 
         self.connection = connection
         self.lib_mode = lib_mode
+
+    def _connect_wrapper_or_usb(self):
+        connection = self.PolhemusWrapperConnection()
+        if connection:
+            return connection, "wrapper"
+        print("Could not connect with Polhemus wrapper, trying USB connection...")
+        return self.PolhemusUSBConnection(), "usb"
 
     def PolhemusWrapperConnection(self):
         try:

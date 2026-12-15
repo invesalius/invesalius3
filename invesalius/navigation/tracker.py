@@ -17,11 +17,14 @@
 #    detalhes.
 # --------------------------------------------------------------------------
 
+import operator
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from time import sleep
 from typing import Dict, List, Optional, Tuple, cast
 
 import numpy as np
+import wx
 from numpy.typing import NDArray  # Added for proper ndarray type annotations
 
 import invesalius.constants as const
@@ -109,8 +112,34 @@ class Tracker(metaclass=Singleton):
 
         self.SetTracker(tracker_id=self.tracker_id, n_coils=n_coils, configuration=configuration)
 
+    def SetTrackerWithProgress(self, tracker_id: int, n_coils: int, parent: wx.Window) -> None:
+        def connect_with_progress(connect):
+            progress = wx.ProgressDialog(
+                _("Tracker"),
+                _("Trying to connect to the tracking device..."),
+                parent=parent,
+                style=wx.PD_APP_MODAL,
+            )
+            try:
+                progress.Pulse()
+                future = executor.submit(connect)
+                while not future.done():
+                    progress.Pulse()
+                    sleep(0.05)
+                return future.result()
+            finally:
+                progress.Destroy()
+                wx.SafeYield()  # Finish deferred destruction before the next tracker dialog.
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            self.SetTracker(tracker_id, n_coils=n_coils, run_connection=connect_with_progress)
+
     def SetTracker(
-        self, tracker_id: int, n_coils: int = 1, configuration: Optional[Dict[str, object]] = None
+        self,
+        tracker_id: int,
+        n_coils: int = 1,
+        configuration: dict[str, object] | None = None,
+        run_connection=operator.call,
     ) -> None:
         if tracker_id:
             self.tracker_connection = tc.CreateTrackerConnection(tracker_id, n_coils)
@@ -133,9 +162,12 @@ class Tracker(metaclass=Singleton):
             #   PolhemusTrackerConnection class for a more detailed explanation.)
             if isinstance(self.tracker_connection, tc.PolhemusTrackerConnection):
                 reconfigure: bool = configuration is None
-                self.tracker_connection.Connect(reconfigure)
+                self.tracker_connection.Connect(reconfigure, run_connection)
+            elif isinstance(self.tracker_connection, tc.OptitrackTrackerConnection):
+                # The coil picker must stay on the GUI thread.
+                self.tracker_connection.Connect(run_connection)
             else:
-                self.tracker_connection.Connect()
+                run_connection(self.tracker_connection.Connect)
 
             # Check that the connection was successful.
             if not self.tracker_connection.IsConnected():
