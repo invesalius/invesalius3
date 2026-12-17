@@ -183,9 +183,9 @@ class GridGenerator:
         # Step 2: Project the displaced marker onto the smoothed scalp surface.
         self._project_to_scalp(new_marker, reference_marker.z_rotation)
 
-        # Step 3: Apply the z_offset from the reference marker (distance above scalp).
+        # Step 3: A positive marker offset moves towards the scalp along local -Z.
         if reference_marker.z_offset != 0:
-            z_offset_displacement = [0, 0, reference_marker.z_offset, 0, 0, 0]
+            z_offset_displacement = [0, 0, -reference_marker.z_offset, 0, 0, 0]
             self._move_marker(new_marker, z_offset_displacement)
 
         # Step 4: Set marker properties.
