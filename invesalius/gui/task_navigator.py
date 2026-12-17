@@ -3545,7 +3545,11 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
                     return  # Exit once we find the first valid coil target
 
             # If no marker with COIL_TARGET type was found, create a new one
-            self.markers.CreateCoilTargetFromLandmark(markers[0], markers[0].label)
+            try:
+                self.markers.CreateCoilTargetFromLandmark(markers[0], markers[0].label)
+            except RuntimeError as error:
+                wx.MessageBox(str(error), _("InVesalius 3"))
+                return
             self.markers.SetTarget(-1)
             wx.CallAfter(Publisher.sendMessage, "Press robot button", pressed=True)
         return
@@ -3966,10 +3970,16 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
         if not proj.surface_dict:
             wx.MessageBox(_("No 3D surface was created."), _("InVesalius 3"))
             return
-        self.markers.CreateCoilTargetFromLandmark(marker, label)
+        try:
+            self.markers.CreateCoilTargetFromLandmark(marker, label)
+        except RuntimeError as error:
+            wx.MessageBox(str(error), _("InVesalius 3"))
 
     def OnCreateCoilTargetFromBrainTargets(self, evt):
-        self.markers.CreateCoilTargetFromBrainTarget(self.focused_brain_marker)
+        try:
+            self.markers.CreateCoilTargetFromBrainTarget(self.focused_brain_marker)
+        except RuntimeError as error:
+            wx.MessageBox(str(error), _("InVesalius 3"))
 
     def OnCreateCoilTargetFromCoilPose(self, evt):
         list_index = self.marker_list_ctrl.GetFocusedItem()

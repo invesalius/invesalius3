@@ -198,29 +198,20 @@ class MarkerTransformator:
         """
         Project a marker to the scalp.
 
-        If opposite_side is True, the marker is projected to the other side of the scalp, compared to the original position.
-        If projecting from the brain to the scalp, this is done to avoid the marker being inside the scalp, where the normal vectors are not reliable.
+        For brain targets, intersect the scalp from outside. During movement,
+        keep the closest local point so the marker follows the scalp.
         """
         # XXX: The markers have y-coordinate inverted, compared to the 3d view. Hence, invert the y-coordinate here.
         marker_position = list(marker.position)
         marker_position[1] = -marker_position[1]
 
-        closest_point, closest_normal = self.surface_geometry.GetClosestPointOnSurface(
-            "scalp",
-            marker_position,
-            smooth_radius=SCALP_NORMAL_AVERAGING_RADIUS_MM,
-        )
-
         if opposite_side:
-            # Move to the other side of the scalp by going towards the closest point and then a bit further.
-            direction_vector = np.array(closest_point) - np.array(marker_position)
-            new_position = np.array(closest_point) + 1.1 * direction_vector
-
-            # Re-compute the closest point and normal, but now for the new position.
+            closest_point, closest_normal = self.surface_geometry.GetOuterPointOnScalp(
+                marker_position, smooth_radius=SCALP_NORMAL_AVERAGING_RADIUS_MM
+            )
+        else:
             closest_point, closest_normal = self.surface_geometry.GetClosestPointOnSurface(
-                "scalp",
-                new_position,
-                smooth_radius=SCALP_NORMAL_AVERAGING_RADIUS_MM,
+                "scalp", marker_position, smooth_radius=SCALP_NORMAL_AVERAGING_RADIUS_MM
             )
 
         orientation = self.surface_geometry.OrientationFromNormal(closest_normal)
