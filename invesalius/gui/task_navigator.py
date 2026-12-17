@@ -1743,6 +1743,9 @@ class RefinePage(wx.Panel):
         Publisher.sendMessage("Move to stylus page")
 
     def OnRefine(self, evt):
+        if not prj.Project().surface_dict:
+            wx.MessageBox(_("No 3D surface was created."), _("InVesalius 3"))
+            return
         self.icp.RegisterICP(self.navigation, self.tracker)
         if self.icp.use_icp:
             self.OnUpdateUI()
