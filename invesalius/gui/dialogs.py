@@ -1286,18 +1286,9 @@ def WarnNonVisibleFaces(parent: wx.Window = None) -> None:
 
     Shows an informational OK-only warning dialog. Does not block ICP workflow.
     """
-    msg = (
-        _("The selected surface contains inner structures.")
-        + "\n"
-        + _("For better ICP accuracy, it is recommended to perform")
-        + "\n"
-        + _("the refine registration using the scalp surface with only")
-        + "\n"
-        + _("the outer shell.")
-        + "\n\n"
-        + _("You can clean the surface using:")
-        + "\n"
-        + _("Tools \u2192 Surface \u2192 Remove Non-Visible Faces.")
+    msg = _(
+        "Refine excluded hidden faces from a temporary copy. "
+        "Check that the displayed surface covers the outer scalp where you will collect points."
     )
     if sys.platform == "darwin":
         dlg = wx.MessageDialog(
@@ -4607,6 +4598,7 @@ class ICPCorregistrationDialog(wx.Dialog):
 
         self.tracker = tracker
         self.m_change = navigation.m_change
+        self.ref_mode_id = navigation.GetReferenceMode()
         self.obj_ref_id = 2
         self.obj_name = None
         self.obj_actor = None
@@ -4615,11 +4607,9 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.initial_focus = None
         self.prev_error = None
         self.final_error = None
-        self.icp_mode = 0
-        self.actors_static_points = []
+        self.icp_mode = 2
         self.point_coord = []
         self.actors_transformed_points = []
-        self._surface_validated = False
 
         self.obj_fiducials = np.full([5, 3], np.nan)
         self.obj_orients = np.full([5, 3], np.nan)
@@ -4661,11 +4651,7 @@ class ICPCorregistrationDialog(wx.Dialog):
 
         self.combo_surface_name = combo_surface_name
 
-        init_surface = 0
-        combo_surface_name.SetSelection(init_surface)
-        self.surface = self.proj.surface_dict[init_surface].polydata
-        self.LoadActor()
-        wx.CallAfter(self._validate_surface)
+        combo_surface_name.SetSelection(0)
 
         tooltip = _("Choose the registration mode:")
         choice_icp_method = wx.ComboBox(
@@ -4676,12 +4662,12 @@ class ICPCorregistrationDialog(wx.Dialog):
             choices=([_("Affine"), _("Similarity"), _("RigidBody")]),
             style=wx.CB_DROPDOWN | wx.CB_READONLY,
         )
-        choice_icp_method.SetSelection(0)
+        choice_icp_method.SetSelection(self.icp_mode)
         choice_icp_method.SetToolTip(tooltip)
         choice_icp_method.Bind(wx.EVT_COMBOBOX, self.OnChoiceICPMethod)
 
         # Buttons to acquire and remove points
-        create_point = wx.Button(self, -1, label=_("Create point"))
+        self.create_point = create_point = wx.Button(self, -1, label=_("Create point"))
         create_point.Bind(wx.EVT_BUTTON, self.CreatePoint)
 
         cont_point = wx.ToggleButton(self, -1, label=_("Continuous acquisition"))
@@ -4698,6 +4684,11 @@ class ICPCorregistrationDialog(wx.Dialog):
         btn_apply_icp.Enable(False)
         self.btn_apply_icp = btn_apply_icp
 
+        self.btn_check = wx.Button(self, label=_("Check point"))
+        self.btn_check.SetToolTip(_("Measure a new scalp point without using it for registration."))
+        self.btn_check.Bind(wx.EVT_BUTTON, self.OnCheckPoint)
+        self.btn_check.Disable()
+
         tooltip = _("Refine done")
         btn_ok = wx.Button(self, wx.ID_OK, _("Done"))
         btn_ok.SetToolTip(tooltip)
@@ -4713,8 +4704,8 @@ class ICPCorregistrationDialog(wx.Dialog):
         btn_acqui_sizer = wx.FlexGridSizer(rows=1, cols=3, hgap=15, vgap=15)
         btn_acqui_sizer.AddMany([create_point, cont_point, btn_reset])
 
-        btn_ok_sizer = wx.FlexGridSizer(rows=1, cols=3, hgap=20, vgap=20)
-        btn_ok_sizer.AddMany([btn_apply_icp, btn_ok, btn_cancel])
+        btn_ok_sizer = wx.FlexGridSizer(rows=1, cols=4, hgap=10, vgap=20)
+        btn_ok_sizer.AddMany([btn_apply_icp, self.btn_check, btn_ok, btn_cancel])
 
         btn_sizer = wx.FlexGridSizer(rows=2, cols=1, hgap=50, vgap=20)
         btn_sizer.AddMany(
@@ -4731,6 +4722,7 @@ class ICPCorregistrationDialog(wx.Dialog):
 
         self.SetSizer(main_sizer)
         main_sizer.Fit(self)
+        self._select_surface(0)
 
     def LoadActor(self) -> None:
         """
@@ -4777,27 +4769,22 @@ class ICPCorregistrationDialog(wx.Dialog):
 
     def RemoveAllActors(self) -> None:
         self.ren.RemoveAllViewProps()
-        self.actors_static_points = []
         self.point_coord = []
         self.actors_transformed_points = []
-        self.m_icp = None
+        self._invalidate_fit()
         self.SetProgress(0)
         self.btn_apply_icp.Enable(False)
-        self.btn_ok.Enable(False)
         self.ren.ResetCamera()
         self.interactor.Render()
 
-    def RemoveSinglePointActor(self) -> None:
-        self.ren.RemoveActor(self.actors_static_points[-1])
-        self.actors_static_points.pop()
-        self.point_coord.pop()
-        self.collect_points.SetValue(str(int(self.collect_points.GetValue()) - 1))
-        self.interactor.Render()
-
-    def GetCurrentCoord(self) -> tuple[tuple, list[bool]]:
-        coord_raw, marker_visibilities = self.tracker.TrackerCoordinates.GetCoordinates()
-        coord, _ = dcr.corregistrate_probe(self.m_change, None, coord_raw, const.DEFAULT_REF_MODE)
-        return coord[:3], marker_visibilities
+    def GetCurrentCoord(self):
+        coord_raw, visible = self.tracker.TrackerCoordinates.GetCoordinates()
+        if coord_raw is None or not (visible[0] and visible[1]):
+            return None
+        coord, _ = dcr.corregistrate_probe(self.m_change, None, coord_raw, self.ref_mode_id)
+        if not np.isfinite(coord[:3]).all():
+            return None
+        return np.array([coord[0], -coord[1], coord[2]])
 
     def AddMarker(self, size: int, colour: tuple[int, int, int], coord: np.ndarray) -> None:
         """
@@ -4810,7 +4797,7 @@ class ICPCorregistrationDialog(wx.Dialog):
         :type coord: np.ndarray
         """
 
-        x, y, z = coord[0], -coord[1], coord[2]
+        x, y, z = coord
 
         ball_ref = vtkSphereSource()
         ball_ref.SetRadius(size)
@@ -4829,10 +4816,8 @@ class ICPCorregistrationDialog(wx.Dialog):
         sphere_actor.SetProperty(prop)
 
         self.ren.AddActor(sphere_actor)
-        self.actors_static_points.append(sphere_actor)
         self.point_coord.append([x, y, z])
-
-        self.collect_points.SetValue(str(int(self.collect_points.GetValue()) + 1))
+        self._invalidate_fit()
 
         self.interactor.Render()
 
@@ -4866,7 +4851,7 @@ class ICPCorregistrationDialog(wx.Dialog):
         :param position: x, y, z of the last acquired point
         :return:
         """
-        cam_focus = np.array([position[0], -position[1], position[2]])
+        cam_focus = np.asarray(position)
         cam = self.ren.GetActiveCamera()
 
         if self.initial_focus is None:
@@ -4896,77 +4881,68 @@ class ICPCorregistrationDialog(wx.Dialog):
 
         return np.mean(pdist(points))
 
-    def ErrorEstimation(self, surface, points: np.ndarray) -> np.floating:
-        """
-        Estimation of the average squared distance between the cloud of points to the closest mesh
-        :param surface: Surface polydata of the scene
-        :type surface: polydata
-        :param points: Cloud of points
-        :type points: np.ndarray
-        :return: mean distance
-        """
-        cell_locator = vtkCellLocator()
-        cell_locator.SetDataSet(surface)
-        cell_locator.BuildLocator()
+    def _distance(self, point):
+        distance_squared = mutable(0.0)
+        self.locator.FindClosestPoint(point, [0.0] * 3, mutable(0), mutable(0), distance_squared)
+        return np.sqrt(float(distance_squared))
 
-        cellId = mutable(0)
-        c = [0.0, 0.0, 0.0]
-        subId = mutable(0)
-        d = mutable(0.0)
-        error = []
-        for i in range(len(points)):
-            cell_locator.FindClosestPoint(points[i], c, cellId, subId, d)
-            error.append(np.sqrt(float(d)))
-
-        return np.mean(error)
-
-    def DistanceBetweenPointAndSurface(self, surface, points: np.ndarray) -> np.floating:
-        """
-        Estimation of the squared distance between the point to the closest mesh
-        :param surface: Surface polydata of the scene
-        :type surface: polydata
-        :param points: single points
-        :type points: np.ndarray
-        :return: mean distance
-        """
-        cell_locator = vtkCellLocator()
-        cell_locator.SetDataSet(surface)
-        cell_locator.BuildLocator()
-
-        cellId = mutable(0)
-        c = [0.0, 0.0, 0.0]
-        subId = mutable(0)
-        d = mutable(0.0)
-        cell_locator.FindClosestPoint(points, c, cellId, subId, d)
-
-        return np.sqrt(float(d))
-
-    def _validate_surface(self) -> None:
-        """Validate the selected surface for non-visible faces."""
-        if self._surface_validated:
-            return
+    def _select_surface(self, index):
+        self.timer.Stop()
+        self.cont_point.SetValue(False)
+        self.RemoveAllActors()
+        self.initial_focus = None
+        original = self.proj.surface_dict[index].polydata
+        self.surface = vtkPolyData()
+        self.create_point.Disable()
+        self.cont_point.Disable()
         try:
-            import invesalius.data.polydata_utils as pu
+            if original is not None and original.GetNumberOfPolys():
+                # shortcut: six views can see through holes, repair open scalp meshes before ICP.
+                self.surface = pu.RemoveNonVisibleFaces(original, tolerance=0.0005)
+            if not self.surface.GetNumberOfPolys():
+                raise ValueError(_("No outer scalp faces found. Select another surface."))
+        except (ValueError, RuntimeError, TypeError) as error:
+            wx.MessageBox(str(error), _("Refine"), wx.OK | wx.ICON_ERROR, self)
+            return
 
-            if pu.HasNonVisibleFaces(self.surface):
-                WarnNonVisibleFaces(parent=self)
-        except Exception:
-            pass
-        self._surface_validated = True
-        self.interactor.Render()
+        self.locator = vtkCellLocator()
+        self.locator.SetDataSet(self.surface)
+        self.locator.BuildLocator()
+        self.LoadActor()
+        self.create_point.Enable()
+        self.cont_point.Enable()
+        if self.surface.GetNumberOfPoints() < 0.7 * original.GetNumberOfPoints():
+            wx.CallAfter(WarnNonVisibleFaces, self)
 
     def OnComboName(self, evt: wx.CommandEvent) -> None:
-        # surface_name = evt.GetString()
-        surface_index = evt.GetSelection()
-        self.surface = self.proj.surface_dict[surface_index].polydata
-        if self.obj_actor:
-            self.RemoveAllActors()
-        self.LoadActor()
-        self._surface_validated = False
-        self._validate_surface()
+        self._select_surface(evt.GetSelection())
+
+    def _invalidate_fit(self):
+        self.m_icp = None
+        self.btn_ok.Disable()
+        self.btn_check.Disable()
+        for actor in self.actors_transformed_points:
+            self.ren.RemoveActor(actor)
+        self.actors_transformed_points.clear()
+        if self.point_coord:
+            self.collect_points.SetValue(str(len(self.point_coord)))
 
     def OnChoiceICPMethod(self, evt: wx.CommandEvent) -> None:
         self.icp_mode = evt.GetSelection()
+        self._invalidate_fit()
+        self.SetProgress(0)
+
+    def OnCheckPoint(self, evt):
+        point = self.GetCurrentCoord()
+        if point is None:
+            wx.MessageBox(_("Probe or head not visible to tracker!"), _("Refine"))
+            return
+        transformed = self.m_icp[:3, :3] @ point + self.m_icp[:3, 3]
+        wx.MessageBox(
+            _("Distance to scalp at a new point\nBefore %.2f mm\nAfter %.2f mm")
+            % (self._distance(point), self._distance(transformed)),
+            _("Check point"),
+        )
 
     def OnContinuousAcquisitionButton(
         self, evt: wx.CommandEvent | None = None, btn: wx.ToggleButton | None = None
@@ -4982,29 +4958,19 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.CreatePoint()
 
     def CreatePoint(self, evt: wx.CommandEvent | None = None) -> None:
-        current_coord, marker_visibilities = self.GetCurrentCoord()
-
-        probe_visible, head_visible, *coils_visible = marker_visibilities
-
-        if probe_visible and head_visible:
-            self.AddMarker(3, (1, 0, 0), current_coord)
-            self.txt_markers_not_detected.VisibilityOff()
-            if self.DistanceBetweenPointAndSurface(self.surface, self.point_coord[-1]) >= 20:
-                self.OnDeleteLastPoint()
-                ReportICPPointError()
-            else:
-                self.SetCameraVolume(current_coord)
-        else:
+        point = self.GetCurrentCoord()
+        if point is None:
             self.txt_markers_not_detected.VisibilityOn()
             self.interactor.Render()
-
-    def OnDeleteLastPoint(self) -> None:
-        # Stop continuous acquisition if it is running.
-        if self.cont_point:
+            return
+        self.txt_markers_not_detected.VisibilityOff()
+        if self._distance(point) >= 20:
             self.cont_point.SetValue(False)
-            self.OnContinuousAcquisitionButton(btn=self.cont_point)
-
-        self.RemoveSinglePointActor()
+            self.timer.Stop()
+            ReportICPPointError()
+            return
+        self.AddMarker(3, (1, 0, 0), point)
+        self.SetCameraVolume(point)
 
     def OnResetPoints(self, evt: wx.CommandEvent) -> None:
         # Stop continuous acquisition if it is running.
@@ -5015,69 +4981,60 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.RemoveAllActors()
         self.LoadActor()
 
-    def OnICP(self, evt: wx.CommandEvent) -> None:
-        if self.cont_point:
-            self.cont_point.SetValue(False)
-            self.OnContinuousAcquisitionButton(evt=None, btn=self.cont_point)
+    def _fit(self, points):
+        required_rank = 3 if self.icp_mode == 0 else 2
+        if len(points) < 5 or np.linalg.matrix_rank(points - points.mean(axis=0)) < required_rank:
+            raise ValueError(_("Collect at least five well-distributed scalp points."))
 
-        self.SetProgress(0.3)
-        time.sleep(1)
-
-        sourcePoints = np.array(self.point_coord)
-        sourcePoints_vtk = vtkPoints()
-
-        for i in range(len(sourcePoints)):
-            sourcePoints_vtk.InsertNextPoint(sourcePoints[i])
-
+        source_points = vtkPoints()
+        for point in points:
+            source_points.InsertNextPoint(point)
         source = vtkPolyData()
-        source.SetPoints(sourcePoints_vtk)
-
+        source.SetPoints(source_points)
         icp = vtkIterativeClosestPointTransform()
         icp.SetSource(source)
         icp.SetTarget(self.surface)
-
-        self.SetProgress(0.5)
-
         if self.icp_mode == 0:
-            print("Affine mode")
             icp.GetLandmarkTransform().SetModeToAffine()
         elif self.icp_mode == 1:
-            print("Similarity mode")
             icp.GetLandmarkTransform().SetModeToSimilarity()
-        elif self.icp_mode == 2:
-            print("Rigid mode")
+        else:
             icp.GetLandmarkTransform().SetModeToRigidBody()
-
-        # icp.DebugOn()
         icp.SetMaximumNumberOfIterations(1000)
-
-        icp.Modified()
-
         icp.Update()
+        matrix = self.vtkmatrix_to_numpy(icp.GetMatrix())
+        if not np.isfinite(matrix).all() or np.linalg.det(matrix[:3, :3]) <= 0:
+            raise ValueError(
+                _("Invalid registration. Check the scalp surface and collected points.")
+            )
+        return matrix
 
-        self.m_icp = self.vtkmatrix_to_numpy(icp.GetMatrix())
+    def OnICP(self, evt: wx.CommandEvent) -> None:
+        self.cont_point.SetValue(False)
+        self.timer.Stop()
+        self._invalidate_fit()
+        self.SetProgress(0.3)
+        points = np.asarray(self.point_coord)
+        try:
+            matrix = self._fit(points)
+            transformed_points = points @ matrix[:3, :3].T + matrix[:3, 3]
+            errors = np.array([self._distance(p) for p in transformed_points])
+            # Refit once without extreme residuals, keeping the original samples for review.
+            q1, q3 = np.percentile(errors, [25, 75])
+            keep = errors <= q3 + 3 * (q3 - q1)
+            if not keep.all():
+                matrix = self._fit(points[keep])
+                transformed_points = points @ matrix[:3, :3].T + matrix[:3, 3]
+        except ValueError as error:
+            self.SetProgress(0)
+            wx.MessageBox(str(error), _("Refine"), wx.OK | wx.ICON_WARNING)
+            return
 
-        icpTransformFilter = vtkTransformPolyDataFilter()
-        icpTransformFilter.SetInputData(source)
-
-        icpTransformFilter.SetTransform(icp)
-        icpTransformFilter.Update()
-
-        transformedSource: vtkPolyData = icpTransformFilter.GetOutput()
-
-        transformed_points = []
-
-        # removes previously transformed points
-        if self.actors_transformed_points:
-            for i in self.actors_transformed_points:
-                self.ren.RemoveActor(i)
-            self.actors_transformed_points = []
-
-        for i in range(transformedSource.GetNumberOfPoints()):
-            p = [0, 0, 0]
-            transformedSource.GetPoint(i, p)
-            transformed_points.append(p)
-
+        self.SetProgress(0.8)
+        self.m_icp = matrix
+        self.prev_error = np.mean([self._distance(p) for p in points])
+        self.final_error = np.mean([self._distance(p) for p in transformed_points])
+        for p in transformed_points[keep]:
             point = vtkSphereSource()
             point.SetCenter(p)
             point.SetRadius(3)
@@ -5094,16 +5051,16 @@ class ICPCorregistrationDialog(wx.Dialog):
 
             self.ren.AddActor(actor)
 
-        if self.CheckTransformedPointsDistribution(transformed_points) <= 25:
+        if self.CheckTransformedPointsDistribution(transformed_points[keep]) <= 25:
             ReportICPDistributionError()
 
-        self.prev_error = self.ErrorEstimation(self.surface, sourcePoints)
-        self.final_error = self.ErrorEstimation(self.surface, transformed_points)
-
-        self.interactor.Render()
-
+        self.collect_points.SetValue(f"{keep.sum()}/{len(points)}")
+        self.btn_check.SetToolTip(
+            _("%d of %d points used. Check a new scalp point without changing the fit.")
+            % (keep.sum(), len(points))
+        )
         self.SetProgress(1)
-
+        self.btn_check.Enable()
         self.btn_ok.Enable(True)
 
     def GetValue(self):

@@ -364,6 +364,7 @@ def RemoveNonVisibleFaces(
     polydata,
     positions=[[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]],
     remove_visible=False,
+    tolerance=None,
 ):
     polydata.BuildLinks()
 
@@ -405,6 +406,8 @@ def RemoveNonVisibleFaces(
         render_window.Render()
 
         select_visible_points = vtkSelectVisiblePoints()
+        if tolerance is not None:
+            select_visible_points.SetTolerance(tolerance)
         select_visible_points.SetInputData(id_filter.GetOutput())
         select_visible_points.SetRenderer(renderer)
         select_visible_points.Update()

@@ -421,7 +421,7 @@ class SurfaceGeometry(metaclass=Singleton):
             ray_start, center, 1e-6, intersections, cell_ids, vtk.vtkGenericCell()
         )
         if not hit or intersections.GetNumberOfPoints() == 0:
-            raise RuntimeError(_("Cannot project the electrode onto the outer scalp surface."))
+            raise RuntimeError(_("Cannot project the point onto the outer scalp surface."))
 
         # The single-hit locator can return an inner intersection in VTK 9.3.
         first_hit = min(
