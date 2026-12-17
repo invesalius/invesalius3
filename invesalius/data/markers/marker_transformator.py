@@ -55,9 +55,10 @@ class MarkerTransformator:
             return
         z_offset = round(z_offset, 2)
 
-        marker.z_offset = z_offset
         displacement = np.array([0, 0, z_offset, 0, 0, 0])
         self.MoveMarker(marker=marker, displacement=displacement)
+        # Positive marker offsets point towards the scalp, opposite to local +Z.
+        marker.z_offset = round(marker.z_offset - z_offset, 2)
         # Notify the volume viewer about the updated marker
         Publisher.sendMessage(
             "Update marker",
@@ -324,7 +325,6 @@ class MarkerTransformator:
         ]:
             stay_on_scalp = False
             direction = [0, 0, -1, 0, 0, 0]
-            marker.z_offset += 1
 
         elif keycode in [
             const.MOVE_MARKER_AWAY_KEYCODE,
@@ -332,7 +332,6 @@ class MarkerTransformator:
         ]:
             stay_on_scalp = False
             direction = [0, 0, 1, 0, 0, 0]
-            marker.z_offset -= 1
 
         if direction is None:
             return
@@ -349,6 +348,8 @@ class MarkerTransformator:
                 marker=marker,
                 displacement=displacement,
             )
+            if direction[2]:
+                marker.z_offset = round(marker.z_offset - direction[2], 2)
 
         marker.cortex_position_orientation = 6 * [None]
         # TODO: message box to delete the MEP
