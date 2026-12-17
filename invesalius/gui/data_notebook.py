@@ -861,6 +861,9 @@ class MasksListCtrlPanel(InvListCtrl):
                 Publisher.sendMessage("Update mask selection state", category=self.category)
             mask = Project().mask_dict[global_idx]
             Publisher.sendMessage("Switch active image by label", label=mask.derived_from)
+        elif len(selected_indices) > 1 and hasattr(self, "category"):
+            # More than one mask selected, so the task panel can show "Create All Surfaces"
+            Publisher.sendMessage("Update mask selection state", category=self.category)
 
         if evt:
             evt.Skip()

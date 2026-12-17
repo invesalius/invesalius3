@@ -1354,10 +1354,12 @@ class Slice(metaclass=utils.Singleton):
             surface_parameters=surface_parameters,
         )
 
-    def CreateSurfacesForAllMasks(self, surface_parameters):
+    def CreateSurfacesForAllMasks(self, surface_parameters, only_selected=False):
         """
         Create surfaces for all existing masks.
         This is called when "All" is selected in the Mask of Reference field.
+        With only_selected=True (the "Create All Surfaces" button), it only uses
+        the masks selected in the masks list.
         """
         import wx
 
@@ -1367,6 +1369,8 @@ class Slice(metaclass=utils.Singleton):
 
         # Get all masks sorted by index
         mask_indices = sorted(proj.mask_dict.keys())
+        if only_selected:
+            mask_indices = [i for i in mask_indices if i in self.selected_mask_indices]
 
         if not mask_indices:
             wx.MessageBox(
