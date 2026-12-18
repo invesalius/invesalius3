@@ -48,6 +48,18 @@ from .preprocess import (
 logger = logging.getLogger(__name__)
 
 
+def select_torch_device(device_id: str, use_gpu: bool) -> "torch.device":
+    """Return the torch device to run on, falling back to CPU if the requested
+    GPU (CUDA or Apple MPS) is not available."""
+    if use_gpu:
+        if device_id.startswith("cuda") and torch.cuda.is_available():
+            return torch.device(device_id)
+        if device_id == "mps" and torch.backends.mps.is_available():
+            return torch.device("mps")
+        logger.warning(f"Requested device '{device_id}' is not available, using CPU")
+    return torch.device("cpu")
+
+
 def load_model(
     model_path: str, backend: str, use_gpu: bool = False, device_id: str = "cpu"
 ) -> dict:
@@ -86,7 +98,7 @@ def load_model(
             )
 
         try:
-            device = torch.device(device_id if use_gpu and torch.cuda.is_available() else "cpu")
+            device = select_torch_device(device_id, use_gpu)
             model = torch.jit.load(model_path, map_location=device)
             model.eval()
             model = model.to(device)
