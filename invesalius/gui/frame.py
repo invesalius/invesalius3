@@ -1875,6 +1875,10 @@ class MenuBar(wx.MenuBar):
         for item in self.enable_items:
             self.Enable(item, False)
 
+        # Go to scanner coord isn't in enable_items, it only gets turned on
+        # by "Enable Go-to-Coord" when a project loads.
+        self.OnEnableGotoCoord(status=False)
+
         # Disabling plugins menus that needs a project open
         for item in self._plugins_menu_ids:
             if not self._plugins_menu_ids[item]["enable_startup"]:
