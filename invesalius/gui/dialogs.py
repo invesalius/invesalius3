@@ -4602,7 +4602,7 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.obj_ref_id = 2
         self.obj_name = None
         self.obj_actor = None
-        self.polydata = None
+        self._surface_locators = {}
         self.m_icp = None
         self.initial_focus = None
         self.prev_error = None
@@ -4772,10 +4772,8 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.point_coord = []
         self.actors_transformed_points = []
         self._invalidate_fit()
-        self.SetProgress(0)
+        self.progress.SetValue(0)
         self.btn_apply_icp.Enable(False)
-        self.ren.ResetCamera()
-        self.interactor.Render()
 
     def GetCurrentCoord(self):
         coord_raw, visible = self.tracker.TrackerCoordinates.GetCoordinates()
@@ -4891,12 +4889,27 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.cont_point.SetValue(False)
         self.RemoveAllActors()
         self.initial_focus = None
-        original = self.proj.surface_dict[index].polydata
-        self.surface = vtkPolyData()
-        self.create_point.Disable()
-        self.cont_point.Disable()
+        self.locator = self._surface_locators.get(index)
+        self.create_point.Enable(self.locator is not None)
+        self.cont_point.Enable(self.locator is not None)
+        if self.locator is not None:
+            self.surface = self.locator.GetDataSet()
+            self.LoadActor()
+            return
+
+        self.surface = self.proj.surface_dict[index].polydata or vtkPolyData()
+        self.LoadActor()
+        wx.CallAfter(self._prepare_surface, index)
+
+    def _prepare_surface(self, index):
+        if not self or not self.IsShown():
+            return
+        if self.combo_surface_name.GetSelection() != index or self.locator is not None:
+            return
+
+        original = self.surface
         try:
-            if original is not None and original.GetNumberOfPolys():
+            if original.GetNumberOfPolys():
                 # shortcut: six views can see through holes, repair open scalp meshes before ICP.
                 self.surface = pu.RemoveNonVisibleFaces(original, tolerance=0.0005)
             if not self.surface.GetNumberOfPolys():
@@ -4908,11 +4921,14 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.locator = vtkCellLocator()
         self.locator.SetDataSet(self.surface)
         self.locator.BuildLocator()
-        self.LoadActor()
+        self._surface_locators[index] = self.locator
+        self.obj_actor.GetMapper().SetInputData(self.surface)
+        self.ren.ResetCamera()
+        self.interactor.Render()
         self.create_point.Enable()
         self.cont_point.Enable()
         if self.surface.GetNumberOfPoints() < 0.7 * original.GetNumberOfPoints():
-            wx.CallAfter(WarnNonVisibleFaces, self)
+            WarnNonVisibleFaces(self)
 
     def OnComboName(self, evt: wx.CommandEvent) -> None:
         self._select_surface(evt.GetSelection())
@@ -4958,6 +4974,8 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.CreatePoint()
 
     def CreatePoint(self, evt: wx.CommandEvent | None = None) -> None:
+        if self.locator is None:
+            return
         point = self.GetCurrentCoord()
         if point is None:
             self.txt_markers_not_detected.VisibilityOn()
