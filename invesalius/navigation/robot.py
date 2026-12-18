@@ -380,7 +380,7 @@ class Robot:
         )
 
         if active:
-            pressure_setpoint = ses.Session().GetConfig("pressure_setpoint", 5.0)
+            pressure_setpoint = ses.Session().GetConfig("pressure_setpoint", 10.0)
             Publisher.sendMessage(
                 "Neuronavigation to Robot: Pressure set point",
                 pressure=pressure_setpoint,
