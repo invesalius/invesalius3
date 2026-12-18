@@ -22,7 +22,6 @@ from typing import Iterable, List
 
 import numpy as np
 from vtkmodules.util import numpy_support
-from vtkmodules.vtkCommonCore import vtkIdList, vtkIdTypeArray
 from vtkmodules.vtkCommonDataModel import vtkPolyData, vtkSelection, vtkSelectionNode
 from vtkmodules.vtkFiltersCore import (
     vtkAppendPolyData,
@@ -366,8 +365,6 @@ def RemoveNonVisibleFaces(
     remove_visible=False,
     tolerance=None,
 ):
-    polydata.BuildLinks()
-
     mapper = vtkPolyDataMapper()
     mapper.SetInputData(polydata)
     mapper.Update()
@@ -390,14 +387,13 @@ def RemoveNonVisibleFaces(
     fp = np.array(camera.GetFocalPoint())
     v = pos - fp
     mag = np.linalg.norm(v)
-    vn = v / mag
 
     id_filter = vtkIdFilter()
     id_filter.SetInputData(polydata)
     id_filter.PointIdsOn()
     id_filter.Update()
 
-    set_points = None
+    visible = np.zeros(polydata.GetNumberOfPoints(), dtype=bool)
 
     for position in positions:
         pos = fp + np.array(position) * mag
@@ -415,29 +411,16 @@ def RemoveNonVisibleFaces(
         id_points = numpy_support.vtk_to_numpy(
             output.GetPointData().GetAbstractArray("vtkIdFilter_Ids")
         )
-        if set_points is None:
-            set_points = set(id_points.tolist())
-        else:
-            set_points.update(id_points.tolist())
+        visible[id_points] = True
 
     if remove_visible:
-        set_points = set(range(polydata.GetNumberOfPoints())) - set_points
-    cells_ids = set()
-    for p_id in set_points:
-        id_list = vtkIdList()
-        polydata.GetPointCells(p_id, id_list)
-        for i in range(id_list.GetNumberOfIds()):
-            cells_ids.add(id_list.GetId(i))
-
-    try:
-        id_list = numpy_support.numpy_to_vtkIdTypeArray(np.array(list(cells_ids), dtype=np.int64))
-    except ValueError:
-        id_list = vtkIdTypeArray()
+        visible = ~visible
 
     selection_node = vtkSelectionNode()
-    selection_node.SetFieldType(vtkSelectionNode.CELL)
+    selection_node.SetFieldType(vtkSelectionNode.POINT)
+    selection_node.GetProperties().Set(vtkSelectionNode.CONTAINING_CELLS(), 1)
     selection_node.SetContentType(vtkSelectionNode.INDICES)
-    selection_node.SetSelectionList(id_list)
+    selection_node.SetSelectionList(numpy_support.numpy_to_vtkIdTypeArray(np.flatnonzero(visible)))
 
     selection = vtkSelection()
     selection.AddNode(selection_node)
