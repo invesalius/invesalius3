@@ -2348,10 +2348,12 @@ class Slice(metaclass=utils.Singleton):
 
     def __apply_image_filter(self, filter_type, value, dimension="3D", orientation="Axial"):
         if self.matrix is None:
+            Publisher.sendMessage("Image filter done")
             return
 
         # Prevent starting a new filter while one is already running
         if getattr(self, "_is_filtering", False):
+            Publisher.sendMessage("Image filter done")
             return
         self._is_filtering = True
 
@@ -2466,6 +2468,7 @@ class Slice(metaclass=utils.Singleton):
         # Get the result produced by the filter thread
         result = getattr(self, "_pending_filter_result", None)
         if result is None:
+            Publisher.sendMessage("Image filter done")
             return
         self._pending_filter_result = None
 
