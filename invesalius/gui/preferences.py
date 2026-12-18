@@ -1949,20 +1949,14 @@ class RobotSetupPanel(wx.Panel):
 
         # --- Pressure force setpoint (slider) ---
         # Config and scaling (slider is integer)
-        self.pressure_recommended = 10.0
+        self.pressure_recommended = Robot.DEFAULT_PRESSURE
         self.pressure_match_tol = 0.1  # within 0.1 N counts as "at recommended"
 
-        self.pressure_min = 0.0
-        self.pressure_max = 40.0
+        self.pressure_min = Robot.MIN_PRESSURE
+        self.pressure_max = Robot.MAX_PRESSURE
         self.pressure_step = 1
         self.pressure_scale = int(1 / self.pressure_step)  # 1 for 1 resolution
-        self.pressure_setpoint = self.session.GetConfig(
-            "pressure_setpoint", self.pressure_recommended
-        )
-
-        self.pressure_setpoint = max(
-            self.pressure_min, min(self.pressure_max, float(self.pressure_setpoint))
-        )
+        self.pressure_setpoint = self.robot.GetPressureSetpoint()
 
         self.pressure_lbl = wx.StaticText(self, -1, _("Pressure setpoint (N):"))
         self.pressure_val_lbl = wx.StaticText(self, -1, f"{self.pressure_setpoint:.1f} N")

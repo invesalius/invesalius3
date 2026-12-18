@@ -39,6 +39,10 @@ class RobotObjective(Enum):
 
 # The Robot class represents a single robot instance.
 class Robot:
+    DEFAULT_PRESSURE = 10.0
+    MIN_PRESSURE = 0.0
+    MAX_PRESSURE = 20.0
+
     def __init__(self, robot_id, tracker, navigation, icp, coil_name=None):
         self.robot_id = robot_id
         self.tracker = tracker
@@ -59,6 +63,7 @@ class Robot:
         self.objective = RobotObjective.NONE
         self.target = None
         self.target_marker_id = None
+        self.target_z_offset = None
 
         # If tracker already has fiducials set, send them to the robot; this can happen, e.g.,
         # when a pre-existing state is loaded at start-up.
@@ -271,7 +276,7 @@ class Robot:
         )
         self.SaveConfig("robot_coil", name)
 
-    def SendTargetToRobot(self):
+    def SendTargetToRobot(self, is_refinement=None):
         if not self.IsReady():
             return
 
@@ -310,6 +315,7 @@ class Robot:
             "Neuronavigation to Robot: Set target",
             target=m_target.tolist(),
             robot_id=self.robot_id,
+            is_refinement=is_refinement,
         )
 
     def TrackerFiducialsSet(self):
@@ -325,6 +331,9 @@ class Robot:
         # This is done to avoid sending the same objective to the robot repeatedly.
         if self.objective == objective:
             return
+
+        if objective == RobotObjective.TRACK_TARGET and self.use_pressure_sensor:
+            self.SetPressureSetpoint(self.GetPressureSetpoint())
 
         self.objective = objective
         Publisher.sendMessage(
@@ -380,12 +389,7 @@ class Robot:
         )
 
         if active:
-            pressure_setpoint = ses.Session().GetConfig("pressure_setpoint", 5.0)
-            Publisher.sendMessage(
-                "Neuronavigation to Robot: Pressure set point",
-                pressure=pressure_setpoint,
-                robot_id=self.robot_id,
-            )
+            self.SetPressureSetpoint(self.GetPressureSetpoint())
 
         if notify_robot:
             Publisher.sendMessage(
@@ -403,9 +407,22 @@ class Robot:
         # Set robot objective to NONE when a new target is selected. This prevents the robot from
         # automatically moving to the new target (which would be the case if robot objective was previously
         # set to TRACK_TARGET). Preventing the automatic moving makes robot movement more explicit and predictable.
-        if getattr(self, "target_marker_id", None) != marker.marker_uuid:
+        new_target = getattr(self, "target_marker_id", None) != marker.marker_uuid
+        if new_target:
             self.SetObjective(RobotObjective.NONE)
             self.target_marker_id = marker.marker_uuid
+
+        # A local Z adjustment can change all three coordinates in tracker space.
+        is_refinement = None
+        if self.use_pressure_sensor:
+            if new_target:
+                is_refinement = False
+            elif (
+                self.objective == RobotObjective.TRACK_TARGET
+                and marker.z_offset != self.target_z_offset
+            ):
+                is_refinement = True
+            self.target_z_offset = marker.z_offset
 
         coord = marker.position + marker.orientation
 
@@ -414,7 +431,13 @@ class Robot:
         coord[1] = -coord[1]
 
         self.target = coord
-        self.SendTargetToRobot()
+        self.SendTargetToRobot(is_refinement)
+
+    def GetPressureSetpoint(self):
+        pressure = float(ses.Session().GetConfig("pressure_setpoint", self.DEFAULT_PRESSURE))
+        if not np.isfinite(pressure):
+            return self.MIN_PRESSURE  # Zero triggers the controller's invalid setpoint stop.
+        return min(max(pressure, self.MIN_PRESSURE), self.MAX_PRESSURE)
 
     def SetPressureSetpoint(self, pressure):
         Publisher.sendMessage(
