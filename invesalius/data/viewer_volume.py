@@ -327,6 +327,10 @@ class Viewer(wx.Panel):
             self.interactor.Disable()
         except Exception:
             pass
+        render_window = self.interactor.GetRenderWindow()
+
+        if render_window and not render_window.GetNeverRendered():
+            render_window.Finalize()
 
     def OnDestroy(self, evt):
         if evt.GetEventObject() is self:
