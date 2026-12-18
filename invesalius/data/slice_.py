@@ -816,7 +816,9 @@ class Slice(metaclass=utils.Singleton):
                 },
             )
             final_image = self.do_blend(final_image, cimage)
-        elif self.to_show_aux and (self.current_mask or self.to_show_aux == "color_overlay"):
+        elif self.to_show_aux and (
+            self.current_mask or self.to_show_aux in ("color_overlay", "fmri")
+        ):
             m = self.get_aux_slice(self.to_show_aux, orientation, slice_number)
             tmp_vimage = converters.to_vtk(m, self.spacing, slice_number, orientation)
             try:

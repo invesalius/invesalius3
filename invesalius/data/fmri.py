@@ -23,7 +23,7 @@ class FMRISeries:
     """Keep the original proxy and sample only the requested volume."""
 
     def __init__(self, image):
-        if not isinstance(image, (nib.Nifti1Image, nib.Nifti2Image)) or image.ndim not in (3, 4):
+        if not isinstance(image, nib.Nifti1Image | nib.Nifti2Image) or image.ndim not in (3, 4):
             raise ValueError("Expected a 3D or 4D NIfTI image.")
         self.image = image
         self.axis = TimeAxis(0, 1, 1)
@@ -41,6 +41,23 @@ class FMRISeries:
         index = self.axis.check_index(index)
         proxy = self.image.dataobj
         return np.asarray(proxy[..., index] if self.image.ndim == 4 else proxy, dtype=np.float32)
+
+    def prepare_display(self, progress):
+        low = high = 0.0
+        for index in range(self.axis.n_frames):
+            frame = self.read_frame(index)
+            samples = frame[np.isfinite(frame)]
+            if not samples.size:
+                raise ValueError(f"No finite functional samples in volume {index + 1}.")
+            low = min(low, float(samples.min()))
+            high = max(high, float(samples.max()))
+            if not progress(index + 1):
+                return False
+        maximum = max(-low, high) or 1.0
+        self.value_range = (-maximum if low < 0 else 0.0, maximum)
+        self.color_limits = (0.0, maximum / 2, maximum)
+        self.colormap = "bwr" if low < 0 else "hot"
+        return True
 
     def overlay(self, index, shape_zyx, structural_affine, functional_to_structural=None):
         """Map structural XYZ voxels to native functional voxels via RAS millimeters."""
