@@ -211,12 +211,12 @@ class Panel(wx.Panel):
     def OnRestore(self, evt):
         if evt.GetPane().name == self.s4.name:
             Publisher.sendMessage("Hide raycasting widget")
-
     def _Exit(self):
+        for pane_name in ("Axial Slice", "Coronal Slice", "Sagittal Slice"):
+            self.aui_manager.GetPane(pane_name).window.dispose()
+
         self.p4.dispose()
         self.aui_manager.UnInit()
-
-
 class VolumeInteraction(wx.Panel):
     def __init__(self, parent, id):
         super().__init__(parent, id)

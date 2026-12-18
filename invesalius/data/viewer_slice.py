@@ -195,6 +195,7 @@ class ContourMIPConfig(wx.Panel):
 class Viewer(wx.Panel):
     def __init__(self, prnt, orientation="AXIAL"):
         wx.Panel.__init__(self, prnt, size=wx.Size(320, 300))
+        self._disposed = False
 
         # colour = [255*c for c in const.ORIENTATION_COLOUR[orientation]]
         # self.SetBackgroundColour(colour)
@@ -1128,6 +1129,23 @@ class Viewer(wx.Panel):
     def OnHideRuler(self):
         self.HideRuler()
 
+    def dispose(self):
+        if self._disposed:
+            return
+
+        self._disposed = True
+
+        Publisher.unsubscribe_owner(self)
+
+        self.interactor.SetRenderWhenDisabled(False)
+        self.interactor.Disable()
+        self.interactor.SetEnableRender(False)
+
+        render_window = self.interactor.GetRenderWindow()
+
+        if render_window and not render_window.GetNeverRendered():
+            render_window.Finalize()
+
     def OnCloseProject(self):
         self.CloseProject()
 
@@ -1444,6 +1462,8 @@ class Viewer(wx.Panel):
         self.slice_data.renderer.ResetCameraClippingRange()
 
     def UpdateRender(self):
+        if self._disposed:
+            return
         if self.nav_status and not self.interactor.IsShownOnScreen():
             return
         self.interactor.Render()
