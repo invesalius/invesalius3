@@ -2059,7 +2059,9 @@ class CircleDensityMeasure(CanvasHandlerBase):
         #  a = np.linalg.norm(np.array(self.point1) - np.array(self.center))
         #  b = np.linalg.norm(np.array(self.point2) - np.array(self.center))
 
-        mask_y, mask_x = np.ogrid[0 : dy * sy : sy, 0 : dx * sx : sx]
+        # a float step in ogrid can give one row or column more than the slice has
+        mask_y, mask_x = np.ogrid[0:dy, 0:dx]
+        mask_y, mask_x = mask_y * sy, mask_x * sx
         #  mask = ((mask_x - cx)**2 + (mask_y - cy)**2) <= (radius ** 2)
         mask = (((mask_x - cx) ** 2 / a**2) + ((mask_y - cy) ** 2 / b**2)) <= 1.0
 
