@@ -172,7 +172,7 @@ class Project(metaclass=Singleton):
             (
                 surface
                 for surface in self.surface_dict.values()
-                if surface.supports_painting and not surface.peel_only
+                if surface.polydata and surface.supports_painting and not surface.peel_only
             ),
             key=lambda surface: surface.polydata.GetBounds()[5],
             default=None,

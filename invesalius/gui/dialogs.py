@@ -4642,7 +4642,6 @@ class ICPCorregistrationDialog(wx.Dialog):
         combo_surface_name = wx.ComboBox(
             self, -1, size=(210, 23), style=wx.CB_DROPDOWN | wx.CB_READONLY
         )
-        # combo_surface_name.SetSelection(0)
         if sys.platform != "win32":
             combo_surface_name.SetWindowVariant(wx.WINDOW_VARIANT_SMALL)
         combo_surface_name.Bind(wx.EVT_COMBOBOX, self.OnComboName)
@@ -4651,7 +4650,8 @@ class ICPCorregistrationDialog(wx.Dialog):
 
         self.combo_surface_name = combo_surface_name
 
-        combo_surface_name.SetSelection(0)
+        scalp = self.proj.GetScalpSurface()
+        combo_surface_name.SetSelection(scalp.index if scalp is not None else 0)
 
         tooltip = _("Choose the registration mode:")
         choice_icp_method = wx.ComboBox(
@@ -4722,7 +4722,7 @@ class ICPCorregistrationDialog(wx.Dialog):
 
         self.SetSizer(main_sizer)
         main_sizer.Fit(self)
-        self._select_surface(0)
+        self._select_surface(combo_surface_name.GetSelection())
 
     def LoadActor(self) -> None:
         """
