@@ -493,7 +493,9 @@ def use_cmd_optargs(args):
         for patient in dcm.GetDicomGroups(args.import_all):
             for group in patient.GetGroups():
                 Publisher.sendMessage("Import group", group=group, use_gui=not args.no_gui)
-                check_for_export(args, suffix=group.title, remove_surfaces=False)
+                check_for_export(
+                    args, suffix=group.title, remove_surfaces=True, exit_when_done=False
+                )
                 Publisher.sendMessage("Remove masks", mask_indexes=(0,))
         return True
 
@@ -554,7 +556,7 @@ def add_suffix(filename, suffix):
     return f"{root}-{suffix}{ext}"
 
 
-def check_for_export(args, suffix="", remove_surfaces=False):
+def check_for_export(args, suffix="", remove_surfaces=False, exit_when_done=True):
     suffix = sanitize(suffix)
 
     if args.export:
@@ -584,7 +586,8 @@ def check_for_export(args, suffix="", remove_surfaces=False):
         except Exception:
             traceback.print_exc()
         finally:
-            exit(0)
+            if exit_when_done:
+                exit(0)
 
     if args.export_project:
         from invesalius.project import Project
