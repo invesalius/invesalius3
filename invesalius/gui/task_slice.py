@@ -178,6 +178,9 @@ class InnerTaskPanel(scrolled.ScrolledPanel):
             self.button_next.SetLabel("Create Surface")
             self.button_next.SetToolTip("Create surface from selected mask")
 
+        # the new label has a different size, so fit the button again
+        self.Layout()
+
     def get_current_surface_parameters(self):
         """Get current surface creation parameters from the UI"""
         overwrite = self.check_box.IsChecked()
@@ -209,7 +212,8 @@ class InnerTaskPanel(scrolled.ScrolledPanel):
 
                 Publisher.sendMessage(
                     "Create surfaces for all masks",
-                    surface_template=surface_parameters_template,
+                    surface_parameters=surface_parameters_template,
+                    only_selected=True,
                 )
             dlgs.Destroy()
             return
