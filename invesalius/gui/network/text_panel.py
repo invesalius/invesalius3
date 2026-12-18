@@ -20,7 +20,7 @@ class TextPanel(wx.Panel):
         self.__idserie_treeitem = {}
         self.__idpatient_treeitem = {}
         self.__idstudy_treeitem = {}
-        self.__selected = None
+        self.__selected_nodes = None
         self.__server_ip = None
         self.__server_aetitle = None
         self.__server_port = None
@@ -90,9 +90,9 @@ class TextPanel(wx.Panel):
         pass
 
     def _load_values(self):
-        self.__selected = (
-            self.__session.GetConfig("selected_node")
-            if self.__session.GetConfig("selected_node")
+        self.__selected_nodes = (
+            self.__session.GetConfig("selected_nodes")
+            if self.__session.GetConfig("selected_nodes")
             else None
         )
 
@@ -137,101 +137,116 @@ class TextPanel(wx.Panel):
 
         self.__patients_data = patients
 
-        for patient in patients.keys():
-            first_study = list(patients[patient].keys())[0]
-            first_serie = list(patients[patient][first_study].keys())[0]
-            title = patients[patient][first_study][first_serie]["name"]
-            p = patients[patient][first_study][first_serie]
+        for ae_title in patients.keys():
+            patients_ae = patients[ae_title]
+            for patient in patients_ae.keys():
+                first_study = list(patients_ae[patient].keys())[0]
+                first_serie = list(patients_ae[patient][first_study].keys())[0]
+                title = patients_ae[patient][first_study][first_serie]["name"]
+                p = patients_ae[patient][first_study][first_serie]
 
-            p_id = patient
-            age = p["age"]
-            gender = p["gender"]
-            study_description = p["study_description"]
-            modality = p["modality"]
-            date = p["acquisition_date"]
-            time = p["acquisition_time"]
-            institution = p["institution"]
-            birthdate = p["date_of_birth"]
-            acession_number = p["acession_number"]
-            physician = p["ref_physician"]
+                p_id = patient
+                age = p["age"]
+                gender = p["gender"]
+                study_description = p["study_description"]
+                modality = p["modality"]
+                date = p["acquisition_date"]
+                time = p["acquisition_time"]
+                institution = p["institution"]
+                birthdate = p["date_of_birth"]
+                acession_number = p["acession_number"]
+                physician = p["ref_physician"]
 
-            n_amount_images = 0
-            for study in patients[patient]:
-                for serie in patients[patient][study]:
-                    n_amount_images = n_amount_images + patients[patient][study][serie]["n_images"]
+                n_amount_images = 0
+                for study in patients_ae[patient]:
+                    for serie in patients_ae[patient][study]:
+                        n_amount_images = (
+                            n_amount_images + patients_ae[patient][study][serie]["n_images"]
+                        )
 
-            parent = (
-                self.__idpatient_treeitem[patient]
-                if patient in self.__idpatient_treeitem
-                else self.__tree.AppendItem(self.__root, str(title))
-            )
-
-            self.__tree.SetItemPyData(
-                parent, {"type": "patient", "patient": patient, "n_images": n_amount_images}
-            )
-
-            self.__tree.SetItemText(parent, p_id, 1)
-            self.__tree.SetItemText(parent, age, 2)
-            self.__tree.SetItemText(parent, gender, 3)
-            self.__tree.SetItemText(parent, study_description, 4)
-            self.__tree.SetItemText(parent, "", 5)
-            self.__tree.SetItemText(parent, date + " " + time, 6)
-            self.__tree.SetItemText(parent, str(n_amount_images), 7)
-            self.__tree.SetItemText(parent, institution, 8)
-            self.__tree.SetItemText(parent, birthdate, 9)
-            self.__tree.SetItemText(parent, acession_number, 10)
-            self.__tree.SetItemText(parent, str(physician), 11)
-
-            self.__idpatient_treeitem[patient] = parent
-
-            for study in patients[patient].keys():
-                study_images = sum(
-                    patients[patient][study][serie]["n_images"]
-                    for serie in patients[patient][study]
+                parent = (
+                    self.__idpatient_treeitem[patient]
+                    if patient in self.__idpatient_treeitem
+                    else self.__tree.AppendItem(self.__root, str(title))
                 )
-
-                study_node = self.__tree.AppendItem(parent, f"Study: {study[:8]}...")
-                study_key = (patient, study)
 
                 self.__tree.SetItemPyData(
-                    study_node,
-                    {"type": "study", "study": study, "patient": patient, "n_images": study_images},
+                    parent,
+                    {
+                        "type": "patient",
+                        "patient": patient,
+                        "n_images": n_amount_images,
+                        "ae_title": ae_title,
+                    },
                 )
 
-                self.__idstudy_treeitem[study_key] = study_node
+                self.__tree.SetItemText(parent, p_id, 1)
+                self.__tree.SetItemText(parent, age, 2)
+                self.__tree.SetItemText(parent, gender, 3)
+                self.__tree.SetItemText(parent, study_description, 4)
+                self.__tree.SetItemText(parent, "", 5)
+                self.__tree.SetItemText(parent, date + " " + time, 6)
+                self.__tree.SetItemText(parent, str(n_amount_images), 7)
+                self.__tree.SetItemText(parent, institution, 8)
+                self.__tree.SetItemText(parent, birthdate, 9)
+                self.__tree.SetItemText(parent, acession_number, 10)
+                self.__tree.SetItemText(parent, str(physician), 11)
 
-                for series in patients[patient][study].keys():
-                    serie_description = patients[patient][study][series]["serie_description"]
-                    n_images = patients[patient][study][series]["n_images"]
-                    date = patients[patient][study][series]["acquisition_date"]
-                    time = patients[patient][study][series]["acquisition_time"]
-                    modality = patients[patient][study][series]["modality"]
+                self.__idpatient_treeitem[patient] = parent
 
-                    child_key = (patient, study, series)
-                    child = (
-                        self.__idserie_treeitem.get(child_key)
-                        if child_key in self.__idserie_treeitem
-                        else self.__tree.AppendItem(study_node, series)
+                for study in patients_ae[patient].keys():
+                    study_images = sum(
+                        patients_ae[patient][study][serie]["n_images"]
+                        for serie in patients_ae[patient][study]
                     )
+
+                    study_node = self.__tree.AppendItem(parent, f"Study: {study[:8]}...")
+                    study_key = (patient, study)
 
                     self.__tree.SetItemPyData(
-                        child,
+                        study_node,
                         {
-                            "type": "series",
-                            "patient": patient,
+                            "type": "study",
                             "study": study,
-                            "series": series,
-                            "n_images": n_images,
+                            "patient": patient,
+                            "n_images": study_images,
                         },
                     )
-                    self.__tree.SetItemText(child, serie_description, 0)
-                    # tree.SetItemText(child, dicom.acquisition.protocol_name, 4)
-                    self.__tree.SetItemText(child, modality, 5)
-                    self.__tree.SetItemText(child, date + " " + time, 6)
-                    self.__tree.SetItemText(child, str(n_images), 7)
 
-                    self.__tree.SetItemText(child, "", 12)
-                    self.__idserie_treeitem[child_key] = child
+                    self.__idstudy_treeitem[study_key] = study_node
+
+                    for series in patients_ae[patient][study].keys():
+                        serie_description = patients_ae[patient][study][series]["serie_description"]
+                        n_images = patients_ae[patient][study][series]["n_images"]
+                        date = patients_ae[patient][study][series]["acquisition_date"]
+                        time = patients_ae[patient][study][series]["acquisition_time"]
+                        modality = patients_ae[patient][study][series]["modality"]
+
+                        child_key = (patient, study, series)
+                        child = (
+                            self.__idserie_treeitem.get(child_key)
+                            if child_key in self.__idserie_treeitem
+                            else self.__tree.AppendItem(study_node, series)
+                        )
+
+                        self.__tree.SetItemPyData(
+                            child,
+                            {
+                                "type": "series",
+                                "patient": patient,
+                                "study": study,
+                                "series": series,
+                                "n_images": n_images,
+                            },
+                        )
+                        self.__tree.SetItemText(child, serie_description, 0)
+                        # tree.SetItemText(child, dicom.acquisition.protocol_name, 4)
+                        self.__tree.SetItemText(child, modality, 5)
+                        self.__tree.SetItemText(child, date + " " + time, 6)
+                        self.__tree.SetItemText(child, str(n_images), 7)
+
+                        self.__tree.SetItemText(child, "", 12)
+                        self.__idserie_treeitem[child_key] = child
 
         self.__tree.Expand(self.__root)
         self.__tree.Bind(wx.EVT_TREE_ITEM_ACTIVATED, self.OnActivate)
@@ -276,11 +291,13 @@ class TextPanel(wx.Panel):
         data = self.__tree.GetItemPyData(item)
 
         patient_id = data.get("patient")
+        patient_ae = data.get("ae_title")
+
         if not patient_id:
             wx.MessageBox(_("Missing patient information"), _("Error"), wx.OK | wx.ICON_ERROR)
             return
 
-        patient_data = self.__patients_data.get(patient_id)
+        patient_data = self.__patients_data[patient_ae].get(patient_id)
         if not patient_data:
             wx.MessageBox(_("Patient data not found"), _("Error"), wx.OK | wx.ICON_ERROR)
             return
@@ -322,9 +339,9 @@ class TextPanel(wx.Panel):
 
         for study_id, series_id, series_data in series_list:
             dest = self.__store_path / patient_id / study_id / series_id
-            self._download_series(series_data, dest)
+            self._download_series(series_data, dest, patient_ae)
 
-    def _download_series(self, data, dest):
+    def _download_series(self, data, dest, patient_ae):
         n_images = data.get("n_images", 0)
         dest.mkdir(parents=True, exist_ok=True)
         found = len([f for f in dest.rglob("*.dcm") if f.is_file()])
@@ -334,10 +351,25 @@ class TextPanel(wx.Panel):
             Publisher.sendMessage("Import directory", directory=str(dest), use_gui=False)
             return
 
+        if not self.__selected_nodes:
+            wx.MessageBox("Node not found", "Warning", wx.OK)
+            return
+
+        node_idx = -1
+
+        for idx, node in enumerate(self.__selected_nodes):
+            if node["aetitle"] == patient_ae:
+                node_idx = idx
+                break
+
+        if node_idx == -1:
+            wx.MessageBox("Node not found", "Warning", wx.OK)
+            return
+
         dn = dcm_net.DicomNet(
-            self.__selected["ipaddress"],
-            int(self.__selected["port"]),
-            self.__selected["aetitle"],
+            self.__selected_nodes[node_idx]["ipaddress"],
+            int(self.__selected_nodes[node_idx]["port"]),
+            self.__selected_nodes[node_idx]["aetitle"],
         )
         dn.ServerAETitle(self.__server_aetitle)
         dn.SetPortCall(int(self.__server_port))
