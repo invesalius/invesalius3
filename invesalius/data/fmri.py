@@ -1,0 +1,82 @@
+"""Frame-wise NIfTI overlays for already registered structural and functional images."""
+
+import nibabel as nib
+import numpy as np
+from scipy.ndimage import affine_transform
+
+from invesalius.data.time_series import TimeAxis
+
+
+def _affine(value):
+    matrix = np.asarray(value, dtype=float)
+    if (
+        matrix.shape != (4, 4)
+        or not np.isfinite(matrix).all()
+        or not np.allclose(matrix[3], [0, 0, 0, 1])
+        or np.linalg.matrix_rank(matrix[:3, :3]) != 3
+    ):
+        raise ValueError("A valid spatial affine is required.")
+    return matrix
+
+
+class FMRISeries:
+    """Keep the original proxy and sample only the requested volume."""
+
+    def __init__(self, image):
+        if not isinstance(image, (nib.Nifti1Image, nib.Nifti2Image)) or image.ndim not in (3, 4):
+            raise ValueError("Expected a 3D or 4D NIfTI image.")
+        self.image = image
+        self.axis = TimeAxis(0, 1, 1)
+        if image.ndim == 4:
+            scale = {"sec": 1, "msec": 1e-3, "usec": 1e-6}.get(image.header.get_xyzt_units()[1])
+            if scale is None:
+                raise ValueError("Specify the NIfTI time unit (s, ms or us) before importing.")
+            self.axis = TimeAxis(
+                float(image.header["toffset"]) * scale,
+                float(image.header.get_zooms()[3]) * scale,
+                image.shape[3],
+            )
+
+    def read_frame(self, index):
+        index = self.axis.check_index(index)
+        proxy = self.image.dataobj
+        return np.asarray(proxy[..., index] if self.image.ndim == 4 else proxy, dtype=np.float32)
+
+    def overlay(self, index, shape_zyx, structural_affine, functional_to_structural=None):
+        """Map structural XYZ voxels to native functional voxels via RAS millimeters."""
+        if not (self.image.header["sform_code"] or self.image.header["qform_code"]):
+            raise ValueError("NIfTI requires a coded sform or qform.")
+        if self.image.header.get_xyzt_units()[0] not in ("unknown", "mm"):
+            raise ValueError("Convert the functional image to millimeters first.")
+        source = _affine(self.image.affine)
+        if functional_to_structural is not None:
+            source = _affine(functional_to_structural) @ source
+        mapping = np.linalg.solve(source, _affine(structural_affine))
+        shape = tuple(shape_zyx[::-1])
+        frame = self.read_frame(index)
+        if frame.shape != shape or not np.allclose(mapping, np.eye(4), atol=1e-6, rtol=0):
+            frame = affine_transform(frame, mapping, output_shape=shape, order=1, cval=np.nan)
+        if not np.isfinite(frame).any():
+            raise ValueError("No finite functional samples overlap the structural grid.")
+        return frame.transpose(2, 1, 0)[:, ::-1, :]
+
+
+def display_frame(frame, limits=None):
+    """Reserve zero for background and keep the first frame's scale during playback."""
+    valid = np.isfinite(frame) & (frame != 0)
+    out = np.zeros(frame.shape, dtype=np.uint8)
+    if valid.any():
+        values = frame[valid].astype(float)
+        if limits is None:
+            limits = min(0, values.min()), max(0, values.max())
+        low, high = limits
+        out[valid] = 1 + np.clip((values - low) / (high - low) * 254, 0, 254)
+    return out, limits
+
+
+def structural_grid(world_to_slice, spacing):
+    """Undo the inverse, scale-free transform stored by Control.OpenOtherFiles."""
+    spacing = np.asarray(spacing, dtype=float)
+    if spacing.shape != (3,) or not np.isfinite(spacing).all() or np.any(spacing <= 0):
+        raise ValueError("Invalid structural spacing.")
+    return np.linalg.inv(_affine(world_to_slice)) @ np.diag([*spacing, 1])

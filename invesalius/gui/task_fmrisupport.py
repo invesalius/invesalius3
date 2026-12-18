@@ -28,6 +28,8 @@ import invesalius.gui.dialogs as dlg
 import invesalius.gui.widgets.gradient as grad
 import invesalius.session as ses
 import invesalius.utils as utils
+from invesalius.data.fmri import FMRISeries, display_frame, structural_grid
+from invesalius.data.time_series import Playback
 from invesalius.data.slice_ import Slice
 from invesalius.i18n import tr as _
 from invesalius.pubsub import pub as Publisher
@@ -56,7 +58,10 @@ class InnerTaskPanel(wx.Panel):
         except AttributeError:
             default_colour = wx.SystemSettings_GetColour(wx.SYS_COLOUR_MENUBAR)
 
-        self.__bind_events()
+        self.series = None
+        self.timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self.OnTick, self.timer)
+        Publisher.subscribe(self.OnCloseProject, "Close project data")
 
         self.SetBackgroundColour(default_colour)
         self.session = ses.Session()
@@ -92,6 +97,18 @@ class InnerTaskPanel(wx.Panel):
         line1 = wx.BoxSizer(wx.HORIZONTAL)
         line1.Add(btn_load, 1, wx.LEFT | wx.TOP | wx.RIGHT, 2)
 
+        self.slider = wx.Slider(self, minValue=0, maxValue=1)
+        self.slider.Bind(wx.EVT_SLIDER, self.OnSeek)
+        self.play = wx.Button(self, label=_("Play"))
+        self.play.Bind(wx.EVT_BUTTON, self.OnPlay)
+        self.speed = wx.Choice(self, choices=["0.5x", "1x", "2x", "4x"])
+        self.speed.SetSelection(1)
+        self.speed.Bind(wx.EVT_CHOICE, self.OnSpeed)
+        self.clear = wx.Button(self, label=_("Remove overlay"))
+        self.clear.Bind(wx.EVT_BUTTON, self.OnClear)
+        self.timestamp = wx.StaticText(self, label="0000 / 0000   0000.000 s")
+        self.OnCloseProject()
+
         ### LINE 2
         text_thresh = wx.StaticText(self, -1, _("Select Colormap"))
 
@@ -124,6 +141,8 @@ class InnerTaskPanel(wx.Panel):
         sizer.Add(line1, 0, wx.BOTTOM | wx.ALIGN_CENTER_HORIZONTAL, 3)
 
         sizer.AddSpacer(5)
+        for widget in (self.slider, self.timestamp, self.play, self.speed, self.clear):
+            sizer.Add(widget, 0, wx.EXPAND | wx.ALL, 3)
         sizer.Add(text_thresh, 0, wx.GROW | wx.EXPAND | wx.LEFT | wx.RIGHT, 5)
         sizer.AddSpacer(2)
         sizer.Add(combo_thresh, 0, wx.EXPAND | wx.GROW | wx.LEFT | wx.RIGHT, 5)
@@ -139,8 +158,66 @@ class InnerTaskPanel(wx.Panel):
         self.SetAutoLayout(1)
         self.UpdateGradient(self.gradient, colors_gradient)
 
-    def __bind_events(self):
-        pass
+    def OnCloseProject(self):
+        self.timer.Stop()
+        self.series = self.playback = self.cluster_volume = None
+        self.speed.Disable()
+        self.clear.Disable()
+        self.slider.Disable()
+        self.play.Disable()
+        self.play.SetLabel(_("Play"))
+        self.timestamp.SetLabel("")
+
+    def OnClear(self, event=None):
+        self.OnCloseProject()
+        self.slc.aux_matrices.pop("color_overlay", None)
+        self.slc.aux_matrices_colours.pop("color_overlay", None)
+        if self.slc.to_show_aux == "color_overlay":
+            self.slc.to_show_aux = ""
+            Publisher.sendMessage("Reload actual slice")
+
+    def OnSpeed(self, event):
+        self.playback.set_speed((0.5, 1, 2, 4)[self.speed.GetSelection()])
+        self.ShowFrame()
+
+    def OnPlay(self, event):
+        if self.playback.playing:
+            self.playback.pause()
+        else:
+            self.playback.play()
+            self.timer.Start(50)
+        self.ShowFrame()
+
+    def OnTick(self, event):
+        if self.series is None:
+            return
+        previous = self.playback.index
+        if self.playback.tick() != previous or not self.playback.playing:
+            self.ShowFrame()
+
+    def OnSeek(self, event):
+        self.playback.seek(self.slider.GetValue())
+        self.ShowFrame()
+
+    def ShowFrame(self):
+        index = self.playback.index
+        try:
+            frame = self.series.overlay(index, self.slc.matrix.shape, self.grid)
+            self.cluster_volume, self.limits = display_frame(frame, self.limits)
+        except (ValueError, OSError, EOFError, nb.filebasedimages.ImageFileError) as exc:
+            self.OnClear()
+            wx.MessageBox(str(exc), _("fMRI"))
+            return
+        if not self.playback.playing:
+            self.timer.Stop()
+        self.play.SetLabel(_("Pause") if self.playback.playing else _("Play"))
+        self.slider.SetValue(index)
+        self.timestamp.SetLabel(
+            f"{index + 1} / {self.series.axis.n_frames}   {self.playback.time:.3f} s"
+        )
+        self.slc.aux_matrices["color_overlay"] = self.cluster_volume
+        self.slc.to_show_aux = "color_overlay"
+        self.apply_colormap(self.current_colormap, self.zero_value)
 
     def OnSelectColormap(self, event=None):
         self.current_colormap = self.colormaps[self.combo_thresh.GetSelection()]
@@ -149,7 +226,7 @@ class InnerTaskPanel(wx.Panel):
         self.UpdateGradient(self.gradient, colors)
 
         if isinstance(self.cluster_volume, np.ndarray):
-            self.apply_colormap(self.current_colormap, self.cluster_volume, self.zero_value)
+            self.apply_colormap(self.current_colormap, self.zero_value)
 
     def GenerateColormapColors(self, colormap_name, number_colors=10):
         cmap = plt.get_cmap(colormap_name)
@@ -176,55 +253,40 @@ class InnerTaskPanel(wx.Panel):
 
     def OnLoadFmri(self, event=None):
         filename = dlg.ShowImportOtherFilesDialog(id_type=const.ID_NIFTI_IMPORT)
-        filename = utils.decode(filename, const.FS_ENCODE)
+        if not filename:
+            return
+        if self.slc.matrix is None:
+            wx.MessageBox(_("Load a structural MRI first."), _("fMRI"))
+            return
+        try:
+            series = FMRISeries(nb.load(utils.decode(filename, const.FS_ENCODE)))
+            grid = structural_grid(self.slc.affine, self.slc.spacing)
+        except (ValueError, OSError, nb.filebasedimages.ImageFileError) as exc:
+            wx.MessageBox(str(exc), _("fMRI"))
+            return
+        if wx.MessageBox(
+            _("Confirm that the structural and functional images are already registered "
+              "in the same RAS space in millimeters. This viewer only resamples the grid."),
+            _("fMRI"), wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+        ) != wx.YES:
+            return
+        self.OnCloseProject()
+        self.series = series
+        self.grid = grid
+        self.limits = None
+        self.playback = Playback(series.axis)
+        self.speed.SetSelection(1)
+        self.speed.Enable(series.axis.n_frames > 1)
+        self.clear.Enable()
+        self.playback.set_speed(1.0)
+        self.slider.SetRange(0, max(1, series.axis.n_frames - 1))
+        self.slider.Enable(series.axis.n_frames > 1)
+        self.play.Enable(series.axis.n_frames > 1)
+        self.ShowFrame()
 
-        fmri_data = nb.squeeze_image(nb.load(filename))
-        fmri_data = nb.as_closest_canonical(fmri_data)
-        fmri_data.update_header()
-
-        cluster_volume_original = fmri_data.get_fdata().T[:, ::-1].copy()
-        # Normalize the data to 0-1 range
-        cluster_volume_normalized = (cluster_volume_original - np.min(cluster_volume_original)) / (
-            np.max(cluster_volume_original) - np.min(cluster_volume_original)
-        )
-        # Convert data to 8-bit integer
-        self.cluster_volume = (cluster_volume_normalized * 255).astype(np.uint8)
-
-        self.zero_value = int(
-            (0.0 - np.min(cluster_volume_original))
-            / (np.max(cluster_volume_original) - np.min(cluster_volume_original))
-            * 255
-        )
-
-        if self.slc.matrix.shape != self.cluster_volume.shape:
-            wx.MessageBox(
-                ("The overlay volume does not match the underlying structural volume"),
-                ("InVesalius 3"),
-            )
-
-        else:
-            self.slc.aux_matrices["color_overlay"] = self.cluster_volume
-            # 3. Show colors
-            self.slc.to_show_aux = "color_overlay"
-            self.apply_colormap(self.current_colormap, self.cluster_volume, self.zero_value)
-
-    def apply_colormap(self, colormap, cluster_volume, zero_value):
-        # 2. Attribute different hue accordingly
+    def apply_colormap(self, colormap, zero_value):
         cmap = plt.get_cmap(colormap)
-
-        # new way
-        # Flatten the data to 1D
-        cluster_volume_unique = np.unique(cluster_volume)
-        # Map the scaled data to colors
-        colors = cmap(cluster_volume_unique / 255)
-        # Create a dictionary where keys are scaled data and values are colors
-        color_dict = {val: color for val, color in zip(cluster_volume_unique, map(tuple, colors))}
-
-        self.slc.aux_matrices_colours["color_overlay"] = color_dict
-        # add transparent color for nans and non GM voxels
-        if zero_value in self.slc.aux_matrices_colours["color_overlay"]:
-            self.slc.aux_matrices_colours["color_overlay"][zero_value] = (0.0, 0.0, 0.0, 0.0)
-        else:
-            print("Zero value not found in color_overlay. No data is set as transparent.")
-
+        colors = {index: tuple(cmap((index - 1) / 254)) for index in range(1, 256)}
+        colors[zero_value] = (0.0, 0.0, 0.0, 0.0)
+        self.slc.aux_matrices_colours["color_overlay"] = colors
         Publisher.sendMessage("Reload actual slice")
