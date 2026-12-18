@@ -515,6 +515,10 @@ def use_cmd_optargs(args):
                 check_for_export(args)
                 return True
 
+            if args.no_gui:
+                print(f"Error: project file not found: {args.project_file}", file=sys.stderr)
+                raise SystemExit(1)
+
     return False
 
 
