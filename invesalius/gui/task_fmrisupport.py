@@ -17,6 +17,7 @@
 #    detalhes.
 # --------------------------------------------------------------------------
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import nibabel as nb
@@ -44,6 +45,11 @@ class TaskPanel(wx.Panel):
         self.slc = Slice()
         self.datasets = []
         self.series = self.playback = None
+        self.cross_enabled = False
+        self.voxel = self.trace = self.pending = None
+        self.reader = ThreadPoolExecutor(max_workers=1)
+        self.trace_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self.ReadVoxel, self.trace_timer)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         self.dataset = wx.Choice(self)
@@ -83,14 +89,21 @@ class TaskPanel(wx.Panel):
         self.SetSizerAndFit(sizer)
         self.Bind(wx.EVT_WINDOW_DESTROY, self.OnDestroy)
         Publisher.subscribe(self.OnCloseProject, "Close project data")
+        Publisher.subscribe(self.OnCrossTool, "Toggle toolbar item")
+        Publisher.subscribe(self.OnCrossPosition, "Set cross focal point")
         self.OnCloseProject()
 
     def OnDestroy(self, event):
         if event.GetEventObject() is self:
+            self.voxel = None
+            self.reset_trace()
+            self.reader.shutdown(wait=False, cancel_futures=True)
             Publisher.unsubscribe_owner(self)
         event.Skip()
 
     def OnCloseProject(self):
+        self.voxel = None
+        self.reset_trace()
         self.datasets.clear()
         self.series = self.playback = None
         self.dataset.Clear()
@@ -191,6 +204,7 @@ class TaskPanel(wx.Panel):
 
     def activate(self, series, frame):
         self.series = series
+        self.reset_trace()
         self.dataset.SetSelection(self.datasets.index(series))
         self.dataset.SetToolTip(series.image.get_filename())
         self.dataset.Enable()
@@ -201,6 +215,58 @@ class TaskPanel(wx.Panel):
         self.playback.set_speed(1.0)
         self.apply_colormap()
         self.show_frame(frame)
+        Publisher.sendMessage("fMRI series changed", mode=self)
+
+    def OnCrossTool(self, _id, value):
+        if _id == const.SLICE_STATE_CROSS:
+            self.cross_enabled = bool(value)
+            if not value and self.voxel is not None:
+                self.voxel = None
+                self.reset_trace()
+                Publisher.sendMessage("fMRI series changed", mode=self)
+
+    def OnCrossPosition(self, position):
+        if not self.cross_enabled or self.slc.matrix is None:
+            return
+        try:
+            point = np.asarray(position[:3], dtype=float)
+        except (TypeError, ValueError):
+            return
+        if point.shape != (3,) or not np.isfinite(point).all():
+            return
+        voxel = tuple(round(float(i)) for i in point / self.slc.spacing)
+        if voxel != self.voxel:
+            self.voxel = voxel
+            had_trace = self.trace is not None
+            self.reset_trace()
+            if had_trace:
+                Publisher.sendMessage("fMRI series changed", mode=self)
+
+    def reset_trace(self):
+        self.trace_timer.Stop()
+        if self.pending is not None:
+            self.pending.cancel()
+        self.pending = self.trace = None
+        if self.series is not None and self.series.axis.n_frames > 1 and self.voxel is not None:
+            self.trace_timer.StartOnce(150)
+
+    def ReadVoxel(self, event):
+        if self.series is None or self.voxel is None:
+            return
+        self.pending = self.reader.submit(
+            self.series.voxel_trace, self.voxel, self.slc.matrix.shape, self.grid
+        )
+        self.pending.add_done_callback(lambda future: wx.CallAfter(self.ShowVoxel, future))
+
+    def ShowVoxel(self, future):
+        if not self or future is not self.pending:
+            return
+        self.pending = None
+        try:
+            self.trace = future.result()
+        except IMAGE_ERRORS as exc:
+            wx.MessageBox(str(exc), _("fMRI"))
+            return
         Publisher.sendMessage("fMRI series changed", mode=self)
 
     def set_frame(self, index):

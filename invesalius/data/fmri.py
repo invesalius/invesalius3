@@ -2,7 +2,7 @@
 
 import nibabel as nib
 import numpy as np
-from scipy.ndimage import affine_transform
+from scipy.ndimage import affine_transform, map_coordinates
 
 from invesalius.data.time_series import TimeAxis
 
@@ -61,7 +61,7 @@ class FMRISeries:
         self.colormap = "bwr" if low < 0 else "hot"
         return True
 
-    def overlay(self, index, shape_zyx, structural_affine, functional_to_structural=None):
+    def _mapping(self, shape_zyx, structural_affine, functional_to_structural=None):
         """Map structural XYZ voxels to native functional voxels via RAS millimeters."""
         if not (self.image.header["sform_code"] or self.image.header["qform_code"]):
             raise ValueError("NIfTI requires a coded sform or qform.")
@@ -71,13 +71,45 @@ class FMRISeries:
         if functional_to_structural is not None:
             source = _affine(functional_to_structural) @ source
         mapping = np.linalg.solve(source, _affine(structural_affine))
+        if self.image.shape[:3] == tuple(shape_zyx[::-1]) and np.allclose(
+            mapping, np.eye(4), atol=1e-6, rtol=0
+        ):
+            return None
+        return mapping
+
+    def overlay(self, index, shape_zyx, structural_affine, functional_to_structural=None):
+        mapping = self._mapping(shape_zyx, structural_affine, functional_to_structural)
         shape = tuple(shape_zyx[::-1])
         frame = self.read_frame(index)
-        if frame.shape != shape or not np.allclose(mapping, np.eye(4), atol=1e-6, rtol=0):
+        if mapping is not None:
             frame = affine_transform(frame, mapping, output_shape=shape, order=1, cval=np.nan)
         if not np.isfinite(frame).any():
             raise ValueError("No finite functional samples overlap the structural grid.")
         return frame.transpose(2, 1, 0)[:, ::-1, :]
+
+    def voxel_trace(self, xyz, shape_zyx, structural_affine):
+        if self.axis.n_frames < 2 or any(
+            i < 0 or i >= size for i, size in zip(xyz, shape_zyx[::-1])
+        ):
+            return None
+        x, y, z = xyz
+        voxel = (x, shape_zyx[1] - 1 - y, z)
+        mapping = self._mapping(shape_zyx, structural_affine)
+        if mapping is None:
+            values = np.asarray(self.image.dataobj[voxel], dtype=np.float32)
+        else:
+            point = nib.affines.apply_affine(mapping, voxel)
+            if np.any(point < 0) or np.any(point > np.array(self.image.shape[:3]) - 1):
+                return None
+            # Read only the interpolation neighbourhood across time.
+            origin = np.floor(point).astype(int)
+            region = tuple(slice(i, i + 2) for i in origin)
+            block = np.asarray(self.image.dataobj[region], dtype=np.float32)
+            coords = np.empty((4, self.axis.n_frames))
+            coords[:3] = (point - origin)[:, None]
+            coords[3] = np.arange(self.axis.n_frames)
+            values = map_coordinates(block, coords, order=1)
+        return values if np.isfinite(values).all() else None
 
 
 def display_frame(frame, limits=None):

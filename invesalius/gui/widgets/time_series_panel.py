@@ -62,9 +62,10 @@ class TimeSeriesPanel(wx.Panel):
     HEADER_Y = 0.9
     COLLAPSED_HEIGHT = 24
 
-    def __init__(self, parent, title=None):
+    def __init__(self, parent, title=None, *, fit_signal=False):
         super().__init__(parent)
         self.title = title or _("EEG/MEG time series")
+        self.fit_signal = fit_signal
         self.playback = None
         self.on_seek = self.on_tick = None
         self.on_select_dataset = None
@@ -254,6 +255,16 @@ class TimeSeriesPanel(wx.Panel):
         self.dataset.Enable(len(names) > 1)
         self.on_select_dataset = on_select
 
+    def _signal_range(self, values, *, rms=False):
+        high = float(np.max(values))
+        if rms and not self.fit_signal:
+            return 0.0, high * 1.1 or 1.0
+        low = float(np.min(values))
+        if not self.fit_signal:
+            low, high = min(0.0, low), max(0.0, high)
+        margin = (high - low) * 0.1 or 1.0
+        return low - margin, high + margin
+
     def set_data(self, playback, values, on_seek, on_tick):
         self.clear()
         self.playback = playback
@@ -283,13 +294,13 @@ class TimeSeriesPanel(wx.Panel):
         bottom.SetCustomTickPositions(numpy_to_vtk(ticks, deep=True))
         left = self.chart.GetAxis(vtkAxis.LEFT)
         left.SetTitle("RMS")
-        limit = float(np.max(values)) * 1.1 or 1.0
-        left.SetRange(0, limit)
+        limits = self._signal_range(values, rms=True)
+        left.SetRange(*limits)
         for chart_axis in (bottom, left):
             low, high = chart_axis.GetMinimum(), chart_axis.GetMaximum()
             chart_axis.SetPrecision(max(0, 2 - floor(log10(high - low))))
         self.cursor_table = vtkTable()
-        for name, array in (("Time", np.zeros(2)), ("RMS", np.array([0, limit]))):
+        for name, array in (("Time", np.zeros(2)), ("RMS", np.array(limits))):
             column = numpy_to_vtk(array, deep=True)
             column.SetName(name)
             self.cursor_table.AddColumn(column)
@@ -323,12 +334,13 @@ class TimeSeriesPanel(wx.Panel):
         values[:] = self._values * factor
         column.Modified()
         self.table.Modified()
-        limit = float(np.max(values)) * 1.1 or 1.0
+        low, high = self._signal_range(values, rms=True)
         left = self.chart.GetAxis(vtkAxis.LEFT)
-        left.SetRange(0, limit)
-        left.SetPrecision(max(0, 2 - floor(log10(limit))))
+        left.SetRange(low, high)
+        left.SetPrecision(max(0, 2 - floor(log10(high - low))))
         cursor = self.cursor_table.GetColumn(1)
-        cursor.SetValue(1, limit)
+        cursor.SetValue(0, low)
+        cursor.SetValue(1, high)
         cursor.Modified()
         self.cursor_table.Modified()
         if self._source_values is not None:
@@ -350,10 +362,7 @@ class TimeSeriesPanel(wx.Panel):
         axis.SetVisible(values is not None)
         if values is not None:
             displayed = np.asarray(values, dtype=np.float64) * self._display_factor
-            low = min(0.0, float(np.min(displayed)))
-            high = max(0.0, float(np.max(displayed)))
-            margin = (high - low) * 0.1 or 1.0
-            low, high = low - margin, high + margin
+            low, high = self._signal_range(displayed)
             axis.SetTitle(_("Power") if self._measure == "power" else _("Amplitude"))
             bottom = self.chart.GetAxis(vtkAxis.BOTTOM)
             zero_table = vtkTable()

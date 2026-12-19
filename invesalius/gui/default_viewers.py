@@ -178,7 +178,7 @@ class Panel(wx.Panel):
         if active and self.fmri_timeline is None:
             from invesalius.gui.widgets.time_series_panel import TimeSeriesPanel
 
-            self.fmri_timeline = TimeSeriesPanel(self, _("fMRI time series"))
+            self.fmri_timeline = TimeSeriesPanel(self, _("fMRI time series"), fit_signal=True)
             self.GetSizer().Add(self.fmri_timeline, 0, wx.EXPAND)
         timeline = self.fmri_timeline
         if timeline is None:
@@ -189,6 +189,7 @@ class Panel(wx.Panel):
             timeline.set_datasets(
                 tuple(mode.dataset.GetItems()), mode.dataset.GetSelection(), mode.select_dataset
             )
+            timeline.set_source(mode.trace, _("Voxel") + f" {mode.voxel}")
             timeline.sync()
         else:
             timeline.clear()
