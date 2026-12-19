@@ -7,7 +7,11 @@ from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
 from invesalius import constants as const
 from invesalius.data.cortical_projection import CorticalProjection, FreeSurferCortex
 from invesalius.data.fmri import percent_change
-from invesalius.data.visualization.surface_map_visualizer import SurfaceMap, cortical_polydata
+from invesalius.data.visualization.surface_map_visualizer import (
+    ColorBar,
+    SurfaceMap,
+    cortical_polydata,
+)
 from invesalius.data.visualization.surface_painting_visualizer import SurfacePainting
 from invesalius.project import Project
 from invesalius.pubsub import pub as Publisher
@@ -120,7 +124,12 @@ class FMRIMode:
         polydata.GetPointData().SetScalars(self.scalars)
         self.token = token
         self.surface_map = SurfaceMap(
-            polydata, vtkColorTransferFunction(), (0, 1), self.name, "a.u."
+            polydata,
+            vtkColorTransferFunction(),
+            (0, 1),
+            self.name,
+            "a.u.",
+            color_bar=ColorBar(position=(0.82, 0.1), compact=False),
         )
         self.set_colors()
         self.update()
