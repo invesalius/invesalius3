@@ -62,9 +62,11 @@ class TimeSeriesPanel(wx.Panel):
     HEADER_Y = 0.9
     COLLAPSED_HEIGHT = 24
 
-    def __init__(self, parent, title=None, *, fit_signal=False):
+    def __init__(self, parent, title=None, *, fit_signal=False, signal_label=None):
         super().__init__(parent)
-        self.title = title or _("EEG/MEG time series")
+        self.title = title or _("Time series")
+        self.signal_label = signal_label or _("RMS")
+        self.summary_label = signal_label or _("Global RMS")
         self.fit_signal = fit_signal
         self.playback = None
         self.on_seek = self.on_tick = None
@@ -193,7 +195,7 @@ class TimeSeriesPanel(wx.Panel):
         self.dataset.SetForegroundColour(wx.Colour(176, 176, 176))
         self.dataset.SetName(_("Data set"))
         self.dataset.SetToolTip(_("Select the data set to display"))
-        self.dataset.Enable(False)
+        self.dataset.Hide()
         self.position = wx.StaticText(body)
         self.position.SetForegroundColour(wx.Colour(190, 190, 190))
         self.axis_title = wx.StaticText(body, style=wx.ALIGN_CENTER)
@@ -202,7 +204,7 @@ class TimeSeriesPanel(wx.Panel):
         font.SetPixelSize(wx.Size(0, 16))
         font.SetWeight(wx.FONTWEIGHT_BOLD)
         self.axis_title.SetFont(font)
-        self.source_label = wx.StaticText(body, label=_("Global RMS"), style=wx.ALIGN_RIGHT)
+        self.source_label = wx.StaticText(body, label=self.summary_label, style=wx.ALIGN_RIGHT)
         self.source_label.SetForegroundColour(wx.Colour(178, 178, 178))
         controls = wx.BoxSizer(wx.HORIZONTAL)
         for widget in (
@@ -254,12 +256,14 @@ class TimeSeriesPanel(wx.Panel):
         self.dataset.SetSelection(index)
         self.dataset.Enable(len(names) > 1)
         self.on_select_dataset = on_select
+        if self.dataset.Show(bool(names)):
+            self.body.Layout()
 
-    def _signal_range(self, values, *, rms=False):
+    def _signal_range(self, values, *, primary=False):
         high = float(np.max(values))
-        if rms and not self.fit_signal:
-            return 0.0, high * 1.1 or 1.0
         low = float(np.min(values))
+        if primary and not self.fit_signal and low >= 0:
+            return 0.0, high * 1.1 or 1.0
         if not self.fit_signal:
             low, high = min(0.0, low), max(0.0, high)
         margin = (high - low) * 0.1 or 1.0
@@ -276,7 +280,7 @@ class TimeSeriesPanel(wx.Panel):
         times = (axis.t0 + np.arange(axis.n_frames) * axis.dt) * self.time_scale
         self.chart.ClearPlots()
         self.table = vtkTable()
-        for name, array in (("Time", times), ("RMS", values)):
+        for name, array in (("Time", times), ("Signal", values)):
             column = numpy_to_vtk(array, deep=True)
             column.SetName(name)
             self.table.AddColumn(column)
@@ -293,14 +297,14 @@ class TimeSeriesPanel(wx.Panel):
         ticks[np.argmin(np.abs(ticks))] = 0.0
         bottom.SetCustomTickPositions(numpy_to_vtk(ticks, deep=True))
         left = self.chart.GetAxis(vtkAxis.LEFT)
-        left.SetTitle("RMS")
-        limits = self._signal_range(values, rms=True)
+        left.SetTitle(self.signal_label)
+        limits = self._signal_range(values, primary=True)
         left.SetRange(*limits)
         for chart_axis in (bottom, left):
             low, high = chart_axis.GetMinimum(), chart_axis.GetMaximum()
             chart_axis.SetPrecision(max(0, 2 - floor(log10(high - low))))
         self.cursor_table = vtkTable()
-        for name, array in (("Time", np.zeros(2)), ("RMS", np.array(limits))):
+        for name, array in (("Time", np.zeros(2)), ("Signal", np.array(limits))):
             column = numpy_to_vtk(array, deep=True)
             column.SetName(name)
             self.cursor_table.AddColumn(column)
@@ -334,7 +338,7 @@ class TimeSeriesPanel(wx.Panel):
         values[:] = self._values * factor
         column.Modified()
         self.table.Modified()
-        low, high = self._signal_range(values, rms=True)
+        low, high = self._signal_range(values, primary=True)
         left = self.chart.GetAxis(vtkAxis.LEFT)
         left.SetRange(low, high)
         left.SetPrecision(max(0, 2 - floor(log10(high - low))))
@@ -395,10 +399,10 @@ class TimeSeriesPanel(wx.Panel):
             axis.SetRange(low, high)
             axis.SetPrecision(max(0, 2 - floor(log10(high - low))))
             self.chart.RecalculateBounds()
-            self.source_label.SetLabel(_("RMS") + " + " + label)
+            self.source_label.SetLabel(self.signal_label + " + " + label)
             self.source_label.SetForegroundColour(wx.Colour(170, 205, 145))
         else:
-            self.source_label.SetLabel(_("Global RMS"))
+            self.source_label.SetLabel(self.summary_label)
             self.source_label.SetForegroundColour(wx.Colour(178, 178, 178))
         self.body.Layout()
         if self.canvas.IsShownOnScreen():
@@ -441,7 +445,7 @@ class TimeSeriesPanel(wx.Panel):
         self.on_select_dataset = None
         self._dataset_index = wx.NOT_FOUND
         self.dataset.Clear()
-        self.dataset.Enable(False)
+        self.dataset.Hide()
         self._source_values = None
         self._values = None
         self._display = None
@@ -454,7 +458,7 @@ class TimeSeriesPanel(wx.Panel):
                 self.chart.RemovePlotInstance(plot)
         self._source_plot = self._zero_plot = None
         self.chart.GetAxis(vtkAxis.RIGHT).SetVisible(False)
-        self.source_label.SetLabel(_("Global RMS"))
+        self.source_label.SetLabel(self.summary_label)
         self.source_label.SetForegroundColour(wx.Colour(178, 178, 178))
 
     def _on_play(self, event):

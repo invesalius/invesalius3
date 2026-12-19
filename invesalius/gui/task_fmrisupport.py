@@ -97,6 +97,7 @@ class TaskPanel(wx.Panel):
         if event.GetEventObject() is self:
             self.voxel = None
             self.reset_trace()
+            Publisher.sendMessage("Set viewer timeline", owner=self, visible=False)
             self.reader.shutdown(wait=False, cancel_futures=True)
             Publisher.unsubscribe_owner(self)
         event.Skip()
@@ -114,7 +115,7 @@ class TaskPanel(wx.Panel):
         for control in (self.dataset, self.remove, self.palette):
             control.Disable()
         self.dataset.UnsetToolTip()
-        Publisher.sendMessage("fMRI series changed", mode=self)
+        Publisher.sendMessage("Set viewer timeline", owner=self, visible=False)
         self.slc.aux_slice_readers.pop("fmri", None)
         self.slc.aux_matrices_colours.pop("fmri", None)
         if self.slc.to_show_aux == "fmri":
@@ -131,7 +132,7 @@ class TaskPanel(wx.Panel):
             self.datasets.pop(index)
             self.dataset.Delete(index)
             self.dataset.SetSelection(self.datasets.index(self.series))
-            Publisher.sendMessage("fMRI series changed", mode=self)
+            Publisher.sendMessage("Update viewer timeline", owner=self)
 
     def OnSelect(self, event):
         self.select_dataset(event.GetSelection())
@@ -143,7 +144,7 @@ class TaskPanel(wx.Panel):
         if self.playback is not None and self.playback.playing:
             self.playback.pause()
             self.tick()
-            Publisher.sendMessage("fMRI series changed", mode=self)
+            Publisher.sendMessage("Update viewer timeline", owner=self)
         session = ses.Session()
         key = "last_directory_%d" % const.ID_NIFTI_IMPORT
         with wx.FileDialog(
@@ -198,7 +199,7 @@ class TaskPanel(wx.Panel):
             frame = series.slice_reader(0, self.slc.matrix.shape, self.grid)
         except IMAGE_ERRORS as exc:
             self.dataset.SetSelection(self.datasets.index(self.series))
-            Publisher.sendMessage("fMRI series changed", mode=self)
+            Publisher.sendMessage("Update viewer timeline", owner=self)
             wx.MessageBox(str(exc), _("fMRI"))
             return
         self.activate(series, frame)
@@ -216,7 +217,22 @@ class TaskPanel(wx.Panel):
         self.playback.set_speed(1.0)
         self.apply_colormap()
         self.show_frame(frame)
-        Publisher.sendMessage("fMRI series changed", mode=self)
+        Publisher.sendMessage("Set viewer timeline", owner=self, visible=series.axis.n_frames > 1)
+
+    def create_timeline(self, parent):
+        from invesalius.gui.widgets.time_series_panel import TimeSeriesPanel
+
+        timeline = TimeSeriesPanel(parent, _("fMRI time series"), fit_signal=True)
+        timeline.speed.AppendItems(["8x", "16x", "32x"])
+        return timeline
+
+    def update_timeline(self, timeline):
+        if timeline.playback is not self.playback:
+            timeline.set_data(self.playback, self.series.global_rms, self.set_frame, self.tick)
+        timeline.set_datasets(
+            tuple(self.dataset.GetItems()), self.dataset.GetSelection(), self.select_dataset
+        )
+        timeline.set_source(self.trace, _("Voxel") + f" {self.voxel}")
 
     def OnCrossTool(self, _id, value):
         if _id == const.SLICE_STATE_CROSS:
@@ -224,7 +240,7 @@ class TaskPanel(wx.Panel):
             if not value and self.voxel is not None:
                 self.voxel = None
                 self.reset_trace()
-                Publisher.sendMessage("fMRI series changed", mode=self)
+                Publisher.sendMessage("Update viewer timeline", owner=self)
 
     def OnCrossPosition(self, position):
         if not self.cross_enabled or self.slc.matrix is None:
@@ -241,7 +257,7 @@ class TaskPanel(wx.Panel):
             had_trace = self.trace is not None
             self.reset_trace()
             if had_trace:
-                Publisher.sendMessage("fMRI series changed", mode=self)
+                Publisher.sendMessage("Update viewer timeline", owner=self)
 
     def reset_trace(self):
         self.trace_timer.Stop()
@@ -268,7 +284,7 @@ class TaskPanel(wx.Panel):
         except IMAGE_ERRORS as exc:
             wx.MessageBox(str(exc), _("fMRI"))
             return
-        Publisher.sendMessage("fMRI series changed", mode=self)
+        Publisher.sendMessage("Update viewer timeline", owner=self)
 
     def set_frame(self, index):
         self.playback.seek(index)

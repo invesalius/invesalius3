@@ -46,7 +46,7 @@ class Panel(wx.Panel):
     def __init__(self, parent):
         wx.Panel.__init__(self, parent, pos=wx.Point(0, 50), size=wx.Size(744, 656))
 
-        self.fmri_timeline = None
+        self.timeline = self.timeline_owner = None
         self.SetSizer(wx.BoxSizer(wx.VERTICAL))
         self.__init_aui_manager()
         self.__bind_events_wx()
@@ -170,31 +170,38 @@ class Panel(wx.Panel):
         Publisher.subscribe(self.OnSetTargetMode, "Set target mode")
         Publisher.subscribe(self.OnStartNavigation, "Start navigation")
         Publisher.subscribe(self.UpdateViewerCaption, "Update viewer caption")
-        Publisher.subscribe(self.UpdateFMRITimeline, "fMRI series changed")
+        Publisher.subscribe(self.SetTimeline, "Set viewer timeline")
+        Publisher.subscribe(self.UpdateTimeline, "Update viewer timeline")
+        Publisher.subscribe(self.ClearTimeline, "Close project data")
         Publisher.subscribe(self._Exit, "Exit")
 
-    def UpdateFMRITimeline(self, mode):
-        active = mode.series is not None and mode.series.axis.n_frames > 1
-        if active and self.fmri_timeline is None:
-            from invesalius.gui.widgets.time_series_panel import TimeSeriesPanel
-
-            self.fmri_timeline = TimeSeriesPanel(self, _("fMRI time series"), fit_signal=True)
-            self.fmri_timeline.speed.AppendItems(["8x", "16x", "32x"])
-            self.GetSizer().Add(self.fmri_timeline, 0, wx.EXPAND)
-        timeline = self.fmri_timeline
-        if timeline is None:
+    def SetTimeline(self, owner, visible):
+        if not visible:
+            if owner is self.timeline_owner:
+                self.ClearTimeline()
             return
-        if active:
-            if timeline.playback is not mode.playback:
-                timeline.set_data(mode.playback, mode.series.global_rms, mode.set_frame, mode.tick)
-            timeline.set_datasets(
-                tuple(mode.dataset.GetItems()), mode.dataset.GetSelection(), mode.select_dataset
-            )
-            timeline.set_source(mode.trace, _("Voxel") + f" {mode.voxel}")
-            timeline.sync()
-        else:
-            timeline.clear()
-        timeline.Show(active)
+        if owner is not self.timeline_owner:
+            self.ClearTimeline()
+            self.timeline = owner.create_timeline(self)
+            self.timeline_owner = owner
+            self.GetSizer().Add(self.timeline, 0, wx.EXPAND)
+        self.UpdateTimeline(owner)
+        self.Layout()
+
+    def UpdateTimeline(self, owner):
+        if self.timeline is not None and owner is self.timeline_owner:
+            owner.update_timeline(self.timeline)
+            self.timeline.sync()
+
+    def ClearTimeline(self):
+        if self.timeline is None:
+            return
+        if self.timeline.playback is not None:
+            self.timeline.playback.pause()
+        self.timeline.clear()
+        self.GetSizer().Detach(self.timeline)
+        self.timeline.Destroy()
+        self.timeline = self.timeline_owner = None
         self.Layout()
 
     def UpdateViewerCaption(self, viewer_name: str, caption: str):
@@ -241,6 +248,8 @@ class Panel(wx.Panel):
             Publisher.sendMessage("Hide raycasting widget")
 
     def _Exit(self):
+        Publisher.unsubscribe_owner(self)
+        self.ClearTimeline()
         self.p4.dispose()
         self.aui_manager.UnInit()
 
