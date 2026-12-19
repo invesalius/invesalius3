@@ -31,6 +31,7 @@ import invesalius.session as ses
 from invesalius.data.fmri import FMRISeries, structural_grid
 from invesalius.data.slice_ import Slice
 from invesalius.data.time_series import Playback
+from invesalius.data.visualization.fmri_visualizer import FMRIMode
 from invesalius.gui.widgets.color_scale import ColorScale
 from invesalius.gui.widgets.gradient import GradientDisp
 from invesalius.i18n import tr as _
@@ -45,6 +46,7 @@ class TaskPanel(wx.Panel):
         self.slc = Slice()
         self.datasets = []
         self.series = self.playback = None
+        self.mode = FMRIMode(self)
         self.cross_enabled = False
         self.voxel = self.trace = self.pending = None
         self.reader = ThreadPoolExecutor(max_workers=1)
@@ -96,6 +98,8 @@ class TaskPanel(wx.Panel):
     def OnDestroy(self, event):
         if event.GetEventObject() is self:
             self.voxel = None
+            self.mode.painting.unregister(self.mode)
+            Publisher.unsubscribe_owner(self.mode)
             self.reset_trace()
             Publisher.sendMessage("Set viewer timeline", owner=self, visible=False)
             self.reader.shutdown(wait=False, cancel_futures=True)
@@ -104,6 +108,7 @@ class TaskPanel(wx.Panel):
 
     def OnCloseProject(self):
         self.voxel = None
+        self.mode.painting.reset(self.mode)
         self.reset_trace()
         self.datasets.clear()
         self.series = self.playback = None
@@ -205,6 +210,10 @@ class TaskPanel(wx.Panel):
         self.activate(series, frame)
 
     def activate(self, series, frame):
+        painting = self.mode.painting
+        restart = self.mode.token is not None
+        if restart:
+            painting.stop(self.mode.name)
         self.series = series
         self.reset_trace()
         self.dataset.SetSelection(self.datasets.index(series))
@@ -217,6 +226,12 @@ class TaskPanel(wx.Panel):
         self.playback.set_speed(1.0)
         self.apply_colormap()
         self.show_frame(frame)
+        painting.set_available(self.mode, True)
+        if restart:
+            try:
+                painting.select(None, self.mode.name)
+            except IMAGE_ERRORS as exc:
+                wx.MessageBox(str(exc), _("fMRI"))
         Publisher.sendMessage("Set viewer timeline", owner=self, visible=series.axis.n_frames > 1)
 
     def create_timeline(self, parent):
@@ -307,6 +322,7 @@ class TaskPanel(wx.Panel):
         self.frame_index = self.playback.index
         self.slc.aux_slice_readers["fmri"] = frame
         self.slc.to_show_aux = "fmri"
+        self.mode.update()
         Publisher.sendMessage("Reload actual slice")
 
     def OnSelectColormap(self, event):
@@ -336,3 +352,6 @@ class TaskPanel(wx.Panel):
         }
         self.gradient.SetGradientColours((colors[::2] * 255).astype(int).tolist())
         self.gradient.Refresh()
+        self.mode.set_colors()
+        if self.mode.token is not None:
+            self.mode.painting.update(self.mode.name, self.mode.token, self.mode.surface_map)
