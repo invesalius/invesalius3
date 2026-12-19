@@ -899,7 +899,7 @@ class SurfaceManager:
                                 surface_name = (
                                     f"{base_name}_{idx + 1}" if total_items > 1 else base_name
                                 )
-                        except:
+                        except Exception:
                             surface_name = (
                                 f"{base_name}_{idx + 1}" if total_items > 1 else base_name
                             )
@@ -967,7 +967,8 @@ class SurfaceManager:
     def UpdateConvertToInvFlag(self, convert_to_inv=False):
         self.convert_to_inv = convert_to_inv
 
-    def ConvertPolydataToInv(self, polydata, inverse=False):
+    @staticmethod
+    def ConvertPolydataToInv(polydata, inverse=False):
         """
         Convert polydata between invesalius and world/scanner coordinates with shift in the Y coordinate.
 
@@ -2063,8 +2064,6 @@ class SurfaceManager:
                 throttle = ProgressThrottle()
 
                 try:
-                    from ctypes import c_float, c_uint32
-
                     wrapper = lib3mf.Wrapper()
                     model = wrapper.CreateModel()
                     model.SetUnit(lib3mf.ModelUnit.MilliMeter)
