@@ -68,6 +68,16 @@ class TaskPanel(wx.Panel):
         buttons.Add(self.remove, 1)
         sizer.Add(buttons, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 7)
 
+        anatomy = wx.BoxSizer(wx.HORIZONTAL)
+        self.view = wx.Choice(self)
+        self.view.SetName(_("3D fMRI surface"))
+        self.view.Bind(wx.EVT_CHOICE, self.OnView)
+        self.load_cortex = wx.Button(self, label=_("FreeSurfer..."))
+        self.load_cortex.Bind(wx.EVT_BUTTON, self.OnLoadCortex)
+        anatomy.Add(self.view, 1, wx.RIGHT, 5)
+        anatomy.Add(self.load_cortex)
+        sizer.Add(anatomy, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 7)
+
         self.percent = wx.CheckBox(self, label=_("BOLD change from mean (%)"))
         self.percent.SetToolTip(
             _("For BOLD time series only. Global RMS remains in original units.")
@@ -117,6 +127,11 @@ class TaskPanel(wx.Panel):
     def OnCloseProject(self):
         self.voxel = None
         self.mode.painting.reset(self.mode)
+        self.mode.cortex = None
+        self.mode.view = "brain"
+        self.sync_view()
+        self.view.Disable()
+        self.load_cortex.Disable()
         self.reset_trace()
         self.datasets.clear()
         self.series = self.playback = None
@@ -135,6 +150,46 @@ class TaskPanel(wx.Panel):
         self.slc.aux_matrices_colours.pop("fmri", None)
         if self.slc.to_show_aux == "fmri":
             self.slc.to_show_aux = ""
+
+    def sync_view(self):
+        if not self.view:
+            return
+        views = {"": _("3D off"), "brain": _("Brain")}
+        cortex = self.mode.cortex
+        if cortex is not None:
+            views.update(pial=_("Pial"), white=_("White"), mid=_("Midthickness"))
+            if "inflated" in cortex.points:
+                views["inflated"] = _("Inflated")
+        self.views = tuple(views)
+        self.view.SetItems(list(views.values()))
+        self.view.SetSelection(self.views.index(self.mode.view if self.mode.token else ""))
+
+    def OnView(self, event):
+        try:
+            with wx.BusyCursor():
+                self.mode.select_view(self.views[event.GetSelection()])
+        except IMAGE_ERRORS as exc:
+            self.sync_view()
+            wx.MessageBox(str(exc), _("fMRI"))
+
+    def OnLoadCortex(self, event):
+        with wx.DirDialog(self, _("Select FreeSurfer subject folder")) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            directory = Path(dialog.GetPath())
+        message = _(
+            "Confirm that the FreeSurfer subject and fMRI share the same scanner RAS space in millimeters."
+        )
+        if self.mode.default_surface() is None:
+            message += "\n" + _("The pial surface will be added to the project as Brain.")
+        if wx.MessageBox(message, _("fMRI"), wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING) != wx.YES:
+            return
+        try:
+            with wx.BusyCursor():
+                self.mode.load_cortex(directory)
+        except (*IMAGE_ERRORS, IndexError, nb.spatialimages.HeaderDataError) as exc:
+            self.sync_view()
+            wx.MessageBox(str(exc), _("fMRI"))
 
     def OnRemove(self, event):
         if len(self.datasets) == 1:
@@ -230,6 +285,8 @@ class TaskPanel(wx.Panel):
         self.dataset.SetToolTip(series.image.get_filename())
         self.dataset.Enable()
         self.remove.Enable()
+        self.view.Enable()
+        self.load_cortex.Enable()
         self.palette.Enable()
         self.percent.Enable(series.axis.n_frames > 1)
         self.percent.SetValue(series.percent)
@@ -241,7 +298,7 @@ class TaskPanel(wx.Panel):
         painting.set_available(self.mode, True)
         if restart:
             try:
-                painting.select(None, self.mode.name)
+                painting.select(self.mode.default_surface(), self.mode.name)
             except IMAGE_ERRORS as exc:
                 wx.MessageBox(str(exc), _("fMRI"))
         Publisher.sendMessage("Set viewer timeline", owner=self, visible=series.axis.n_frames > 1)
@@ -270,7 +327,8 @@ class TaskPanel(wx.Panel):
         if (
             self.mode.token is None
             or vertex < 0
-            or actor.GetMapper().GetInput() is not self.mode.surface_map.polydata
+            or actor.GetMapper().GetInputDataObject(0, 0) is not self.mode.surface_map.polydata
+            or vertex >= self.mode.scalars.GetNumberOfTuples()
         ):
             return
         self.reset_trace()

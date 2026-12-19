@@ -3,6 +3,34 @@ import numpy as np
 from scipy.sparse import csr_matrix, vstack
 
 
+class FreeSurferCortex:
+    def __init__(self, directory):
+        from invesalius.data.source_reconstruction import (
+            read_freesurfer_mesh,
+            read_matching_surface,
+        )
+
+        config = {f"{side}_surface": f"surf/{side}.pial" for side in ("lh", "rh")}
+        if (directory / "mri/orig.mgz").is_file():
+            config["mri"] = "mri/orig.mgz"
+        points, self.triangles, sizes, files, transform = read_freesurfer_mesh(config, directory)
+        if len(files["white"]) != 2:
+            raise ValueError("Both surf/lh.white and surf/rh.white are required.")
+        self.points = {"pial": nib.affines.apply_affine(transform, points)}
+        for kind in ("white", "inflated"):
+            if len(files[kind]) == 2:
+                self.points[kind] = read_matching_surface(
+                    files[kind], kind, sizes, self.triangles, transform
+                )
+        self.points["mid"] = (self.points["white"] + self.points["pial"]) / 2
+        self.hemispheres = np.repeat([0, 1], sizes)
+
+    def project(self, image):
+        return CorticalProjection(
+            image.shape[:3], self.points["pial"], np.linalg.inv(image.affine), self.points["white"]
+        )
+
+
 class CorticalProjection:
     def __init__(self, shape, points, to_voxel, inner=None):
         shape = tuple(shape)
