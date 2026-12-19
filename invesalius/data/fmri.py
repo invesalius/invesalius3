@@ -1,5 +1,10 @@
 """Frame-wise NIfTI overlays for already registered structural and functional images."""
 
+import shutil
+import tempfile
+from contextlib import ExitStack, suppress
+from math import prod
+
 import nibabel as nib
 import numpy as np
 from scipy.ndimage import affine_transform, map_coordinates
@@ -26,6 +31,7 @@ class FMRISeries:
         if not isinstance(image, nib.Nifti1Image | nib.Nifti2Image) or image.ndim not in (3, 4):
             raise ValueError("Expected a 3D or 4D NIfTI image.")
         self.image = image
+        self._data = image.dataobj
         self._overlap_xyz = None
         self.axis = TimeAxis(0, 1, 1)
         if image.ndim == 4:
@@ -40,10 +46,22 @@ class FMRISeries:
 
     def read_frame(self, index):
         index = self.axis.check_index(index)
-        proxy = self.image.dataobj
+        proxy = self._data
         return np.asarray(proxy[..., index] if self.image.ndim == 4 else proxy, dtype=np.float32)
 
     def prepare_display(self, progress):
+        with ExitStack() as stack:
+            cache = None
+            # Gzip seeks can decompress the entire run again, including on crosshair moves.
+            path = self.image.get_filename() or ""
+            if self.axis.n_frames > 1 and path.lower().endswith(".gz"):
+                with suppress(OSError):
+                    required = prod(self.image.shape) * np.dtype(np.float32).itemsize
+                    if required < shutil.disk_usage(tempfile.gettempdir()).free:
+                        cache = stack.enter_context(tempfile.TemporaryFile(buffering=0))
+            return self._scan_frames(progress, cache)
+
+    def _scan_frames(self, progress, cache):
         low = high = 0.0
         self.global_rms = np.empty(self.axis.n_frames)
         for index in range(self.axis.n_frames):
@@ -54,8 +72,19 @@ class FMRISeries:
             low = min(low, float(samples.min()))
             high = max(high, float(samples.max()))
             self.global_rms[index] = np.sqrt(np.square(samples, dtype=np.float64).mean())
+            if cache is not None:
+                try:
+                    if cache.write(frame.tobytes(order="F")) != frame.nbytes:
+                        cache = None
+                except OSError:
+                    cache = None
             if not progress(index + 1):
                 return False
+        if cache is not None:
+            with suppress(OSError):
+                self._data = np.memmap(
+                    cache, dtype=np.float32, mode="r", shape=self.image.shape, order="F"
+                )
         maximum = max(-low, high) or 1.0
         self.value_range = (-maximum if low < 0 else 0.0, maximum)
         self.color_limits = (0.0, maximum / 2, maximum)
@@ -137,7 +166,7 @@ class FMRISeries:
         voxel = (x, shape_zyx[1] - 1 - y, z)
         mapping = self._mapping(shape_zyx, structural_affine)
         if mapping is None:
-            values = np.asarray(self.image.dataobj[voxel], dtype=np.float32)
+            values = np.asarray(self._data[voxel], dtype=np.float32)
         else:
             point = nib.affines.apply_affine(mapping, voxel)
             if np.any(point < 0) or np.any(point > np.array(self.image.shape[:3]) - 1):
@@ -145,7 +174,7 @@ class FMRISeries:
             # Read only the interpolation neighbourhood across time.
             origin = np.floor(point).astype(int)
             region = tuple(slice(i, i + 2) for i in origin)
-            block = np.asarray(self.image.dataobj[region], dtype=np.float32)
+            block = np.asarray(self._data[region], dtype=np.float32)
             coords = np.empty((4, self.axis.n_frames))
             coords[:3] = (point - origin)[:, None]
             coords[3] = np.arange(self.axis.n_frames)
