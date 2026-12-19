@@ -49,6 +49,7 @@ class TaskPanel(wx.Panel):
         self.mode = FMRIMode(self)
         self.cross_enabled = False
         self.voxel = self.trace = self.pending = None
+        self.vertex = None
         self.reader = ThreadPoolExecutor(max_workers=1)
         self.trace_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.ReadVoxel, self.trace_timer)
@@ -93,6 +94,7 @@ class TaskPanel(wx.Panel):
         Publisher.subscribe(self.OnCloseProject, "Close project data")
         Publisher.subscribe(self.OnCrossTool, "Toggle toolbar item")
         Publisher.subscribe(self.OnCrossPosition, "Set cross focal point")
+        Publisher.subscribe(self.OnSurfacePoint, "Surface point picked")
         self.OnCloseProject()
 
     def OnDestroy(self, event):
@@ -247,12 +249,30 @@ class TaskPanel(wx.Panel):
         timeline.set_datasets(
             tuple(self.dataset.GetItems()), self.dataset.GetSelection(), self.select_dataset
         )
-        timeline.set_source(self.trace, _("Voxel") + f" {self.voxel}")
+        label = (
+            _("Vertex") + f" {self.vertex}"
+            if self.vertex is not None
+            else _("Voxel") + f" {self.voxel}"
+        )
+        timeline.set_source(self.trace, label)
+
+    def OnSurfacePoint(self, actor, vertex):
+        if (
+            self.mode.token is None
+            or vertex < 0
+            or actor.GetMapper().GetInput() is not self.mode.surface_map.polydata
+        ):
+            return
+        self.reset_trace()
+        self.vertex = vertex
+        if self.series.axis.n_frames > 1:
+            self.trace_timer.StartOnce(40)
+            Publisher.sendMessage("Update viewer timeline", owner=self)
 
     def OnCrossTool(self, _id, value):
         if _id == const.SLICE_STATE_CROSS:
             self.cross_enabled = bool(value)
-            if not value and self.voxel is not None:
+            if not value and (self.voxel is not None or self.vertex is not None):
                 self.voxel = None
                 self.reset_trace()
                 Publisher.sendMessage("Update viewer timeline", owner=self)
@@ -267,7 +287,7 @@ class TaskPanel(wx.Panel):
         if point.shape != (3,) or not np.isfinite(point).all():
             return
         voxel = tuple(round(float(i)) for i in point / self.slc.spacing)
-        if voxel != self.voxel:
+        if voxel != self.voxel or self.vertex is not None:
             self.voxel = voxel
             had_trace = self.trace is not None
             self.reset_trace()
@@ -275,6 +295,7 @@ class TaskPanel(wx.Panel):
                 Publisher.sendMessage("Update viewer timeline", owner=self)
 
     def reset_trace(self):
+        self.vertex = None
         self.trace_timer.Stop()
         if self.pending is not None:
             self.pending.cancel()
@@ -283,11 +304,17 @@ class TaskPanel(wx.Panel):
             self.trace_timer.StartOnce(40)
 
     def ReadVoxel(self, event):
-        if self.series is None or self.voxel is None:
+        if self.series is None or self.series.axis.n_frames < 2:
             return
-        self.pending = self.reader.submit(
-            self.series.voxel_trace, self.voxel, self.slc.matrix.shape, self.grid
-        )
+        if self.vertex is not None:
+            weights = self.mode.projection.weights.getrow(self.vertex)
+            self.pending = self.reader.submit(self.series.vertex_trace, weights)
+        elif self.voxel is not None:
+            self.pending = self.reader.submit(
+                self.series.voxel_trace, self.voxel, self.slc.matrix.shape, self.grid
+            )
+        else:
+            return
         self.pending.add_done_callback(lambda future: wx.CallAfter(self.ShowVoxel, future))
 
     def ShowVoxel(self, future):

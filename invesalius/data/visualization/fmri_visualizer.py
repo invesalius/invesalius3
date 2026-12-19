@@ -1,6 +1,6 @@
 import numpy as np
 from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
-from vtkmodules.vtkCommonDataModel import vtkPolyData, vtkStaticPointLocator
+from vtkmodules.vtkCommonDataModel import vtkPolyData
 from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
 
 from invesalius import constants as const
@@ -41,9 +41,6 @@ class FMRIMode:
         world, _, _ = task.slc.get_world_to_invesalius_vtk_affine(inverse=True)
         to_voxel = np.linalg.solve(task.series.image.affine, world)
         self.projection = CorticalProjection(task.series.image.shape[:3], points, to_voxel)
-        self.locator = vtkStaticPointLocator()
-        self.locator.SetDataSet(polydata)
-        self.locator.BuildLocator()
         self.scalars = numpy_to_vtk(np.zeros(len(points), dtype=np.float32), deep=True)
         polydata.GetPointData().SetScalars(self.scalars)
         self.token = token
@@ -52,11 +49,12 @@ class FMRIMode:
         )
         self.set_colors()
         self.update()
-        task.reset_trace()
 
     def stop(self):
-        self.token = self.projection = self.surface_map = self.scalars = self.locator = None
-        self.task.reset_trace()
+        self.token = self.projection = self.surface_map = self.scalars = None
+        if self.task.vertex is not None:
+            self.task.reset_trace()
+            Publisher.sendMessage("Update viewer timeline", owner=self.task)
 
     def set_colors(self):
         if self.token is None:

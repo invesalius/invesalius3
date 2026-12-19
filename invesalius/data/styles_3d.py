@@ -987,6 +987,11 @@ class CrossInteractorStyle(DefaultInteractorStyle):
         if self.picker.GetActor():
             Publisher.sendMessage("Update slices position", position=[x, -y, z])
             Publisher.sendMessage("Set cross focal point", position=[x, -y, z, None, None, None])
+            Publisher.sendMessage(
+                "Surface point picked",
+                actor=self.picker.GetActor(),
+                vertex=self.picker.GetPointId(),
+            )
             Publisher.sendMessage("Update volume viewer pointer", position=[x, y, z])
 
             Publisher.sendMessage("Update slice viewer")

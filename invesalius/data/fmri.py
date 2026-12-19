@@ -157,6 +157,16 @@ class FMRISeries:
 
         return read_slice
 
+    def vertex_trace(self, weights):
+        if not weights.nnz:
+            return None
+        indices = np.array(np.unravel_index(weights.indices, self.image.shape[:3], order="F"))
+        start = indices.min(axis=1)
+        region = tuple(slice(a, b + 1) for a, b in zip(start, indices.max(axis=1)))
+        block = np.asarray(self._data[region], dtype=np.float32)
+        values = weights.data @ block[tuple(indices - start[:, None])]
+        return values if np.isfinite(values).all() else None
+
     def voxel_trace(self, xyz, shape_zyx, structural_affine):
         if self.axis.n_frames < 2 or any(
             i < 0 or i >= size for i, size in zip(xyz, shape_zyx[::-1])
