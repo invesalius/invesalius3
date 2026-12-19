@@ -27,6 +27,10 @@ from invesalius import inv_paths
 from invesalius.i18n import tr as _
 
 
+class VolumeSelectionRequired(ValueError):
+    """A 4D image needs interactive volume selection."""
+
+
 def read_image(filename):
     """Load a 3D/4D volume while preserving its native spatial coordinates."""
     image = nib.squeeze_image(nib.load(filename))
@@ -56,12 +60,20 @@ def ReadOthers(dir_):
 
     try:
         imagedata = read_image(dir_)
+        is_timeseries = len(imagedata.shape) == 4
+        if is_timeseries:
+            from wx import GetApp, ID_OK
+
+            if GetApp() is None:
+                raise VolumeSelectionRequired(
+                    f"Cannot import 4D image in headless mode: {dir_}. "
+                    "Select a volume in the desktop app or provide a 3D image."
+                )
+
         imagedata = nib.as_closest_canonical(imagedata)
         imagedata.update_header()
 
-        if len(imagedata.shape) == 4:
-            from wx import ID_OK
-
+        if is_timeseries:
             import invesalius.gui.dialogs as dlg
 
             with dlg.SelectNiftiVolumeDialog(
