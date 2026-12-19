@@ -174,7 +174,8 @@ class TaskPanel(wx.Panel):
                 series = FMRISeries(nb.load(path, keep_file_open=True))
                 grid = structural_grid(self.slc.affine, self.slc.spacing)
                 frame = series.overlay(0, self.slc.matrix.shape, grid)
-                with wx.ProgressDialog(
+                # The native Windows dialog can crash when successive imports finish immediately.
+                with wx.GenericProgressDialog(
                     _("fMRI"),
                     Path(path).name,
                     maximum=series.axis.n_frames,
