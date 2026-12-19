@@ -5,6 +5,7 @@ from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
 
 from invesalius import constants as const
 from invesalius.data.cortical_projection import CorticalProjection
+from invesalius.data.fmri import percent_change
 from invesalius.data.visualization.surface_map_visualizer import SurfaceMap
 from invesalius.data.visualization.surface_painting_visualizer import SurfacePainting
 from invesalius.project import Project
@@ -41,6 +42,9 @@ class FMRIMode:
         world, _, _ = task.slc.get_world_to_invesalius_vtk_affine(inverse=True)
         to_voxel = np.linalg.solve(task.series.image.affine, world)
         self.projection = CorticalProjection(task.series.image.shape[:3], points, to_voxel)
+        self.mean = (
+            self.projection.sample(task.series.mean) if task.series.mean is not None else None
+        )
         self.scalars = numpy_to_vtk(np.zeros(len(points), dtype=np.float32), deep=True)
         polydata.GetPointData().SetScalars(self.scalars)
         self.token = token
@@ -51,7 +55,7 @@ class FMRIMode:
         self.update()
 
     def stop(self):
-        self.token = self.projection = self.surface_map = self.scalars = None
+        self.token = self.projection = self.surface_map = self.scalars = self.mean = None
         if self.task.vertex is not None:
             self.task.reset_trace()
             Publisher.sendMessage("Update viewer timeline", owner=self.task)
@@ -68,11 +72,15 @@ class FMRIMode:
             r, g, b, a = colors[i]
             lut.AddRGBPoint(value, *(gray * (1 - a) + np.array([r, g, b]) * a))
         self.surface_map.scalar_range = lut.GetRange()
+        self.surface_map.unit = "%" if self.task.series.percent else "a.u."
 
     def update(self):
         if self.token is None:
             return
-        frame = self.task.series.read_frame(self.task.frame_index)
-        vtk_to_numpy(self.scalars)[:] = self.projection.sample(frame)
+        frame = self.task.slc.aux_slice_readers["fmri"].frame
+        values = self.projection.sample(frame)
+        if self.task.series.percent:
+            values = percent_change(values, self.mean)
+        vtk_to_numpy(self.scalars)[:] = values
         self.scalars.Modified()
         self.painting.update(self.name, self.token, self.surface_map)

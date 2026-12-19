@@ -33,6 +33,8 @@ class FMRISeries:
         self.image = image
         self._data = image.dataobj
         self._overlap_xyz = None
+        self.percent = False
+        self.mean = None
         self.axis = TimeAxis(0, 1, 1)
         if image.ndim == 4:
             scale = {"sec": 1, "msec": 1e-3, "usec": 1e-6}.get(image.header.get_xyzt_units()[1])
@@ -63,9 +65,13 @@ class FMRISeries:
 
     def _scan_frames(self, progress, cache):
         low = high = 0.0
+        if self.axis.n_frames > 1:
+            self.mean = np.zeros(self.image.shape[:3], dtype=np.float64, order="F")
         self.global_rms = np.empty(self.axis.n_frames)
         for index in range(self.axis.n_frames):
             frame = self.read_frame(index)
+            if self.mean is not None:
+                self.mean += frame
             samples = frame[np.isfinite(frame)]
             if not samples.size:
                 raise ValueError(f"No finite functional samples in volume {index + 1}.")
@@ -86,10 +92,22 @@ class FMRISeries:
                     cache, dtype=np.float32, mode="r", shape=self.image.shape, order="F"
                 )
         maximum = max(-low, high) or 1.0
+        if self.mean is not None:
+            self.mean /= self.axis.n_frames
+            self.mean = self.mean.astype(np.float32)
         self.value_range = (-maximum if low < 0 else 0.0, maximum)
         self.color_limits = (0.0, maximum / 2, maximum)
         self.colormap = "bwr" if low < 0 else "hot"
+        self.other_scale = ((-10.0, 10.0), (0.0, 1.5, 3.0), "bwr")
         return True
+
+    def toggle_percent(self):
+        if self.mean is None:
+            raise ValueError("Percent signal change requires a time series.")
+        scale = self.value_range, self.color_limits, self.colormap
+        self.value_range, self.color_limits, self.colormap = self.other_scale
+        self.other_scale = scale
+        self.percent = not self.percent
 
     def _mapping(self, shape_zyx, structural_affine, functional_to_structural=None):
         """Map structural XYZ voxels to native functional voxels via RAS millimeters."""
@@ -140,21 +158,27 @@ class FMRISeries:
             axis = {"SAGITAL": 0, "CORONAL": 1, "AXIAL": 2}[orientation]
             if axis == 1:
                 number = shape[1] - 1 - number
-            if mapping is None:
-                region = [slice(None)] * 3
-                region[axis] = number
-                plane = frame[tuple(region)]
-            else:
+
+            def sample(volume):
+                if mapping is None:
+                    region = [slice(None)] * 3
+                    region[axis] = number
+                    return volume[tuple(region)]
                 size = list(shape)
                 size[axis] = 1
                 offset = mapping[:3, 3] + mapping[:3, axis] * number
-                plane = affine_transform(
-                    frame, mapping[:3, :3], offset, output_shape=size, order=1, cval=np.nan
+                return affine_transform(
+                    volume, mapping[:3, :3], offset, output_shape=size, order=1, cval=np.nan
                 ).squeeze(axis)
+
+            plane = sample(frame)
+            if self.percent:
+                plane = percent_change(plane, sample(self.mean))
             if axis != 1:
                 plane = np.flip(plane, axis=1 if axis == 2 else 0)
             return display_frame(plane.T, self.value_range)[0]
 
+        read_slice.frame = frame
         return read_slice
 
     def vertex_trace(self, weights):
@@ -190,6 +214,11 @@ class FMRISeries:
             coords[3] = np.arange(self.axis.n_frames)
             values = map_coordinates(block, coords, order=1)
         return values if np.isfinite(values).all() else None
+
+
+def percent_change(values, mean):
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(mean > 0, (values - mean) / mean * 100, np.nan)
 
 
 def display_frame(frame, limits=None):

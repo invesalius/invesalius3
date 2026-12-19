@@ -28,7 +28,7 @@ from matplotlib import colormaps
 import invesalius.constants as const
 import invesalius.gui.dialogs as dlg
 import invesalius.session as ses
-from invesalius.data.fmri import FMRISeries, structural_grid
+from invesalius.data.fmri import FMRISeries, percent_change, structural_grid
 from invesalius.data.slice_ import Slice
 from invesalius.data.time_series import Playback
 from invesalius.data.visualization.fmri_visualizer import FMRIMode
@@ -68,6 +68,12 @@ class TaskPanel(wx.Panel):
         buttons.Add(self.remove, 1)
         sizer.Add(buttons, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 7)
 
+        self.percent = wx.CheckBox(self, label=_("BOLD change from mean (%)"))
+        self.percent.SetToolTip(
+            _("For BOLD time series only. Global RMS remains in original units.")
+        )
+        self.percent.Bind(wx.EVT_CHECKBOX, self.OnPercent)
+        sizer.Add(self.percent, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 7)
         self.palette = wx.Choice(
             self,
             choices=[
@@ -115,6 +121,8 @@ class TaskPanel(wx.Panel):
         self.datasets.clear()
         self.series = self.playback = None
         self.dataset.Clear()
+        self.percent.SetValue(False)
+        self.percent.Disable()
         self.palette.SetStringSelection("hot")
         self.colors.sync(False, 0, 1, (0, 0.5, 1))
         self.gradient.SetGradientColours([(180, 180, 180, 255)] * 2)
@@ -223,6 +231,8 @@ class TaskPanel(wx.Panel):
         self.dataset.Enable()
         self.remove.Enable()
         self.palette.Enable()
+        self.percent.Enable(series.axis.n_frames > 1)
+        self.percent.SetValue(series.percent)
         self.palette.SetStringSelection(series.colormap)
         self.playback = Playback(series.axis)
         self.playback.set_speed(1.0)
@@ -254,7 +264,7 @@ class TaskPanel(wx.Panel):
             if self.vertex is not None
             else _("Voxel") + f" {self.voxel}"
         )
-        timeline.set_source(self.trace, label)
+        timeline.set_source(self.trace, label + (" (%)" if self.series.percent else ""))
 
     def OnSurfacePoint(self, actor, vertex):
         if (
@@ -323,6 +333,9 @@ class TaskPanel(wx.Panel):
         self.pending = None
         try:
             self.trace = future.result()
+            if self.series.percent and self.trace is not None:
+                mean = self.trace.mean(dtype=np.float64)
+                self.trace = percent_change(self.trace, mean) if mean > 0 else None
         except IMAGE_ERRORS as exc:
             wx.MessageBox(str(exc), _("fMRI"))
             return
@@ -352,6 +365,18 @@ class TaskPanel(wx.Panel):
         self.mode.update()
         Publisher.sendMessage("Reload actual slice")
 
+    def OnPercent(self, event):
+        self.series.toggle_percent()
+        self.palette.SetStringSelection(self.series.colormap)
+        self.apply_colormap(resample=True)
+        vertex = self.vertex
+        self.reset_trace()
+        if vertex is not None:
+            self.vertex = vertex
+            self.trace_timer.StartOnce(40)
+        Publisher.sendMessage("Update viewer timeline", owner=self)
+        Publisher.sendMessage("Reload actual slice")
+
     def OnSelectColormap(self, event):
         self.series.colormap = self.palette.GetStringSelection()
         self.apply_colormap()
@@ -362,7 +387,7 @@ class TaskPanel(wx.Panel):
         self.apply_colormap()
         Publisher.sendMessage("Reload actual slice")
 
-    def apply_colormap(self):
+    def apply_colormap(self, resample=False):
         series = self.series
         minimum, middle, maximum = series.color_limits
         self.colors.sync(True, 0, series.value_range[1], series.color_limits)
@@ -380,5 +405,7 @@ class TaskPanel(wx.Panel):
         self.gradient.SetGradientColours((colors[::2] * 255).astype(int).tolist())
         self.gradient.Refresh()
         self.mode.set_colors()
-        if self.mode.token is not None:
+        if resample:
+            self.mode.update()
+        elif self.mode.token is not None:
             self.mode.painting.update(self.mode.name, self.mode.token, self.mode.surface_map)
