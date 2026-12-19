@@ -179,6 +179,7 @@ class Panel(wx.Panel):
             from invesalius.gui.widgets.time_series_panel import TimeSeriesPanel
 
             self.fmri_timeline = TimeSeriesPanel(self, _("fMRI time series"), fit_signal=True)
+            self.fmri_timeline.speed.AppendItems(["8x", "16x", "32x"])
             self.GetSizer().Add(self.fmri_timeline, 0, wx.EXPAND)
         timeline = self.fmri_timeline
         if timeline is None:

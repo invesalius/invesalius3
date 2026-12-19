@@ -249,7 +249,7 @@ class TaskPanel(wx.Panel):
             self.pending.cancel()
         self.pending = self.trace = None
         if self.series is not None and self.series.axis.n_frames > 1 and self.voxel is not None:
-            self.trace_timer.StartOnce(150)
+            self.trace_timer.StartOnce(40)
 
     def ReadVoxel(self, event):
         if self.series is None or self.voxel is None:
