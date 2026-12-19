@@ -26,6 +26,7 @@ class FMRISeries:
         if not isinstance(image, nib.Nifti1Image | nib.Nifti2Image) or image.ndim not in (3, 4):
             raise ValueError("Expected a 3D or 4D NIfTI image.")
         self.image = image
+        self._overlap_xyz = None
         self.axis = TimeAxis(0, 1, 1)
         if image.ndim == 4:
             scale = {"sec": 1, "msec": 1e-3, "usec": 1e-6}.get(image.header.get_xyzt_units()[1])
@@ -86,6 +87,46 @@ class FMRISeries:
         if not np.isfinite(frame).any():
             raise ValueError("No finite functional samples overlap the structural grid.")
         return frame.transpose(2, 1, 0)[:, ::-1, :]
+
+    def slice_reader(self, index, shape_zyx, structural_affine):
+        mapping = self._mapping(shape_zyx, structural_affine)
+        frame = self.read_frame(index)
+        shape = tuple(shape_zyx[::-1])
+        if mapping is None:
+            if not np.isfinite(frame).any():
+                raise ValueError("No finite functional samples overlap the structural grid.")
+        else:
+            # Recheck a known overlapping voxel before scanning partial fields of view.
+            xyz = self._overlap_xyz
+            if xyz is None or np.any(xyz >= shape):
+                xyz = np.array(shape) // 2
+            point = nib.affines.apply_affine(mapping, xyz)
+            sample = map_coordinates(frame, point[:, None], order=1, cval=np.nan)
+            if not np.isfinite(sample[0]):
+                full = self.overlay(index, shape_zyx, structural_affine)
+                z, y, x = np.unravel_index(np.isfinite(full).argmax(), shape_zyx)
+                self._overlap_xyz = np.array([x, shape[1] - 1 - y, z])
+
+        def read_slice(orientation, number):
+            axis = {"SAGITAL": 0, "CORONAL": 1, "AXIAL": 2}[orientation]
+            if axis == 1:
+                number = shape[1] - 1 - number
+            if mapping is None:
+                region = [slice(None)] * 3
+                region[axis] = number
+                plane = frame[tuple(region)]
+            else:
+                size = list(shape)
+                size[axis] = 1
+                offset = mapping[:3, 3] + mapping[:3, axis] * number
+                plane = affine_transform(
+                    frame, mapping[:3, :3], offset, output_shape=size, order=1, cval=np.nan
+                ).squeeze(axis)
+            if axis != 1:
+                plane = np.flip(plane, axis=1 if axis == 2 else 0)
+            return display_frame(plane.T, self.value_range)[0]
+
+        return read_slice
 
     def voxel_trace(self, xyz, shape_zyx, structural_affine):
         if self.axis.n_frames < 2 or any(

@@ -28,7 +28,7 @@ from matplotlib import colormaps
 import invesalius.constants as const
 import invesalius.gui.dialogs as dlg
 import invesalius.session as ses
-from invesalius.data.fmri import FMRISeries, display_frame, structural_grid
+from invesalius.data.fmri import FMRISeries, structural_grid
 from invesalius.data.slice_ import Slice
 from invesalius.data.time_series import Playback
 from invesalius.gui.widgets.color_scale import ColorScale
@@ -115,7 +115,7 @@ class TaskPanel(wx.Panel):
             control.Disable()
         self.dataset.UnsetToolTip()
         Publisher.sendMessage("fMRI series changed", mode=self)
-        self.slc.aux_matrices.pop("fmri", None)
+        self.slc.fmri_slice = None
         self.slc.aux_matrices_colours.pop("fmri", None)
         if self.slc.to_show_aux == "fmri":
             self.slc.to_show_aux = ""
@@ -173,7 +173,7 @@ class TaskPanel(wx.Panel):
             try:
                 series = FMRISeries(nb.load(path, keep_file_open=True))
                 grid = structural_grid(self.slc.affine, self.slc.spacing)
-                frame = series.overlay(0, self.slc.matrix.shape, grid)
+                frame = series.slice_reader(0, self.slc.matrix.shape, grid)
                 # The native Windows dialog can crash when successive imports finish immediately.
                 with wx.GenericProgressDialog(
                     _("fMRI"),
@@ -195,7 +195,7 @@ class TaskPanel(wx.Panel):
     def select_dataset(self, index):
         series = self.datasets[index]
         try:
-            frame = series.overlay(0, self.slc.matrix.shape, self.grid)
+            frame = series.slice_reader(0, self.slc.matrix.shape, self.grid)
         except IMAGE_ERRORS as exc:
             self.dataset.SetSelection(self.datasets.index(self.series))
             Publisher.sendMessage("fMRI series changed", mode=self)
@@ -279,7 +279,7 @@ class TaskPanel(wx.Panel):
         if index == self.frame_index:
             return
         try:
-            frame = self.series.overlay(index, self.slc.matrix.shape, self.grid)
+            frame = self.series.slice_reader(index, self.slc.matrix.shape, self.grid)
         except IMAGE_ERRORS as exc:
             self.playback.pause()
             self.playback.seek(self.frame_index)
@@ -289,7 +289,7 @@ class TaskPanel(wx.Panel):
 
     def show_frame(self, frame):
         self.frame_index = self.playback.index
-        self.slc.aux_matrices["fmri"] = display_frame(frame, self.series.value_range)[0]
+        self.slc.fmri_slice = frame
         self.slc.to_show_aux = "fmri"
         Publisher.sendMessage("Reload actual slice")
 

@@ -110,6 +110,7 @@ class Slice(metaclass=utils.Singleton):
         self._n_tracts: int = 0
         self._tracker = None
         self.aux_matrices: dict[str, np.ndarray] = {}
+        self.fmri_slice = None
         self.aux_matrices_colours: dict[str, dict[int | float, tuple[float, float, float]]] = {}
         self.state = const.STATE_DEFAULT
 
@@ -440,6 +441,7 @@ class Slice(metaclass=utils.Singleton):
         self.current_mask = None
 
         # Close and cleanup auxiliary matrices (if any)
+        self.fmri_slice = None
         if getattr(self, "aux_matrices", None):
             for name, am in list(self.aux_matrices.items()):
                 if am is None:
@@ -1180,6 +1182,8 @@ class Slice(metaclass=utils.Singleton):
         return n_mask
 
     def get_aux_slice(self, name, orientation, n):
+        if name == "fmri":
+            return self.fmri_slice(orientation, n)
         m = self.aux_matrices[name]
         if orientation == "AXIAL":
             return np.array(m[n])

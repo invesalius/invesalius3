@@ -487,8 +487,12 @@ class TimeSeriesPanel(wx.Panel):
 
     def _on_timer(self, event):
         if self.playback is not None:
+            previous = self.playback.index
             self.on_tick()
-            self.sync()
+            if self.playback is not None and (
+                self.playback.index != previous or not self.playback.playing
+            ):
+                self.sync()
 
     def _mouse_position(self, event):
         width, height = self.canvas.GetClientSize()
