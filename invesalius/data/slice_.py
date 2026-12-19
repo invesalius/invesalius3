@@ -20,6 +20,7 @@ import os
 import tempfile
 import threading
 import weakref
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
@@ -110,6 +111,7 @@ class Slice(metaclass=utils.Singleton):
         self._n_tracts: int = 0
         self._tracker = None
         self.aux_matrices: dict[str, np.ndarray] = {}
+        self.aux_slice_readers: dict[str, Callable[[str, int], np.ndarray]] = {}
         self.aux_matrices_colours: dict[str, dict[int | float, tuple[float, float, float]]] = {}
         self.state = const.STATE_DEFAULT
 
@@ -440,6 +442,7 @@ class Slice(metaclass=utils.Singleton):
         self.current_mask = None
 
         # Close and cleanup auxiliary matrices (if any)
+        self.aux_slice_readers.clear()
         if getattr(self, "aux_matrices", None):
             for name, am in list(self.aux_matrices.items()):
                 if am is None:
@@ -816,7 +819,11 @@ class Slice(metaclass=utils.Singleton):
                 },
             )
             final_image = self.do_blend(final_image, cimage)
-        elif self.to_show_aux and self.current_mask:
+        elif self.to_show_aux and (
+            self.current_mask
+            or self.to_show_aux == "color_overlay"
+            or self.to_show_aux in self.aux_slice_readers
+        ):
             m = self.get_aux_slice(self.to_show_aux, orientation, slice_number)
             tmp_vimage = converters.to_vtk(m, self.spacing, slice_number, orientation)
             try:
@@ -1178,6 +1185,8 @@ class Slice(metaclass=utils.Singleton):
         return n_mask
 
     def get_aux_slice(self, name, orientation, n):
+        if name in self.aux_slice_readers:
+            return self.aux_slice_readers[name](orientation, n)
         m = self.aux_matrices[name]
         if orientation == "AXIAL":
             return np.array(m[n])

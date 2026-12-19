@@ -982,12 +982,31 @@ class CrossInteractorStyle(DefaultInteractorStyle):
 
         self.picker.Pick(x, y, 0, self.viewer.ren)
 
-        x, y, z = self.picker.GetPickPosition()
-
-        if self.picker.GetActor():
+        actor = self.picker.GetActor()
+        if actor:
+            picked = self.picker.GetPickPosition()
+            x, y, z = picked
+            vertex = self.picker.GetPointId()
+            data = actor.GetMapper().GetInputDataObject(0, 0)
+            positions = (
+                data.GetPointData().GetArray("AnatomicalPosition")
+                if hasattr(data, "GetPointData")
+                else None
+            )
+            if (
+                positions
+                and positions.GetNumberOfComponents() == 3
+                and 0 <= vertex < positions.GetNumberOfTuples()
+            ):
+                x, y, z = positions.GetTuple3(vertex)
             Publisher.sendMessage("Update slices position", position=[x, -y, z])
             Publisher.sendMessage("Set cross focal point", position=[x, -y, z, None, None, None])
-            Publisher.sendMessage("Update volume viewer pointer", position=[x, y, z])
+            Publisher.sendMessage(
+                "Surface point picked",
+                actor=actor,
+                vertex=vertex,
+            )
+            Publisher.sendMessage("Update volume viewer pointer", position=list(picked))
 
             Publisher.sendMessage("Update slice viewer")
             Publisher.sendMessage("Render volume viewer")
