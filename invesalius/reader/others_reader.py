@@ -62,7 +62,7 @@ def ReadOthers(dir_):
         imagedata = read_image(dir_)
         is_timeseries = len(imagedata.shape) == 4
         if is_timeseries:
-            from wx import GetApp, ID_OK
+            from wx import ID_OK, GetApp
 
             if GetApp() is None:
                 raise VolumeSelectionRequired(
