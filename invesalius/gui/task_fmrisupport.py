@@ -59,18 +59,6 @@ class TaskPanel(wx.Panel):
         buttons.Add(self.remove, 1)
         sizer.Add(buttons, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 7)
 
-        self.timer = wx.Timer(self)
-        self.Bind(wx.EVT_TIMER, self.OnTick, self.timer)
-        self.slider = wx.Slider(self, minValue=0, maxValue=1)
-        self.slider.Bind(wx.EVT_SLIDER, self.OnSeek)
-        self.play = wx.Button(self, label=_("Play"))
-        self.play.Bind(wx.EVT_BUTTON, self.OnPlay)
-        self.speed = wx.Choice(self, choices=["0.5x", "1x", "2x", "4x"])
-        self.speed.Bind(wx.EVT_CHOICE, self.OnSpeed)
-        self.timestamp = wx.StaticText(self, label="0000 / 0000   0000.000 s")
-        for widget in (self.slider, self.timestamp, self.play, self.speed):
-            sizer.Add(widget, 0, wx.EXPAND | wx.ALL, 3)
-
         self.palette = wx.Choice(
             self,
             choices=[
@@ -99,12 +87,10 @@ class TaskPanel(wx.Panel):
 
     def OnDestroy(self, event):
         if event.GetEventObject() is self:
-            self.timer.Stop()
             Publisher.unsubscribe_owner(self)
         event.Skip()
 
     def OnCloseProject(self):
-        self.timer.Stop()
         self.datasets.clear()
         self.series = self.playback = None
         self.dataset.Clear()
@@ -112,17 +98,10 @@ class TaskPanel(wx.Panel):
         self.colors.sync(False, 0, 1, (0, 0.5, 1))
         self.gradient.SetGradientColours([(180, 180, 180, 255)] * 2)
         self.gradient.Refresh()
-        for control in (
-            self.dataset,
-            self.remove,
-            self.palette,
-            self.slider,
-            self.play,
-            self.speed,
-        ):
+        for control in (self.dataset, self.remove, self.palette):
             control.Disable()
-        self.play.SetLabel(_("Play"))
-        self.timestamp.SetLabel("")
+        self.dataset.UnsetToolTip()
+        Publisher.sendMessage("fMRI series changed", mode=self)
         self.slc.aux_matrices.pop("fmri", None)
         self.slc.aux_matrices_colours.pop("fmri", None)
         if self.slc.to_show_aux == "fmri":
@@ -139,6 +118,7 @@ class TaskPanel(wx.Panel):
             self.datasets.pop(index)
             self.dataset.Delete(index)
             self.dataset.SetSelection(self.datasets.index(self.series))
+            Publisher.sendMessage("fMRI series changed", mode=self)
 
     def OnSelect(self, event):
         self.select_dataset(event.GetSelection())
@@ -148,7 +128,9 @@ class TaskPanel(wx.Panel):
             wx.MessageBox(_("Load a structural MRI first."), _("fMRI"))
             return
         if self.playback is not None and self.playback.playing:
-            self.OnPlay(None)
+            self.playback.pause()
+            self.tick()
+            Publisher.sendMessage("fMRI series changed", mode=self)
         session = ses.Session()
         key = "last_directory_%d" % const.ID_NIFTI_IMPORT
         with wx.FileDialog(
@@ -202,12 +184,12 @@ class TaskPanel(wx.Panel):
             frame = series.overlay(0, self.slc.matrix.shape, self.grid)
         except IMAGE_ERRORS as exc:
             self.dataset.SetSelection(self.datasets.index(self.series))
+            Publisher.sendMessage("fMRI series changed", mode=self)
             wx.MessageBox(str(exc), _("fMRI"))
             return
         self.activate(series, frame)
 
     def activate(self, series, frame):
-        self.timer.Stop()
         self.series = series
         self.dataset.SetSelection(self.datasets.index(series))
         self.dataset.SetToolTip(series.image.get_filename())
@@ -217,36 +199,16 @@ class TaskPanel(wx.Panel):
         self.palette.SetStringSelection(series.colormap)
         self.playback = Playback(series.axis)
         self.playback.set_speed(1.0)
-        self.speed.SetSelection(1)
-        self.slider.SetRange(0, max(1, series.axis.n_frames - 1))
-        for control in (self.speed, self.slider, self.play):
-            control.Enable(series.axis.n_frames > 1)
         self.apply_colormap()
         self.show_frame(frame)
+        Publisher.sendMessage("fMRI series changed", mode=self)
 
-    def OnSpeed(self, event):
-        self.playback.set_speed((0.5, 1, 2, 4)[self.speed.GetSelection()])
-        self.OnTick(None)
+    def set_frame(self, index):
+        self.playback.seek(index)
+        self.tick()
 
-    def OnPlay(self, event):
-        if self.playback.playing:
-            self.playback.pause()
-        else:
-            self.playback.play()
-            self.timer.Start(50)
-        self.OnTick(None)
-
-    def OnSeek(self, event):
-        self.playback.seek(self.slider.GetValue())
-        self.OnTick(None)
-
-    def OnTick(self, event):
-        if self.playback is None:
-            return
+    def tick(self):
         index = self.playback.tick()
-        if not self.playback.playing:
-            self.timer.Stop()
-        self.play.SetLabel(_("Pause") if self.playback.playing else _("Play"))
         if index == self.frame_index:
             return
         try:
@@ -254,20 +216,12 @@ class TaskPanel(wx.Panel):
         except IMAGE_ERRORS as exc:
             self.playback.pause()
             self.playback.seek(self.frame_index)
-            self.timer.Stop()
-            self.play.SetLabel(_("Play"))
-            self.slider.SetValue(self.frame_index)
             wx.MessageBox(str(exc), _("fMRI"))
             return
         self.show_frame(frame)
 
     def show_frame(self, frame):
         self.frame_index = self.playback.index
-        self.play.SetLabel(_("Pause") if self.playback.playing else _("Play"))
-        self.slider.SetValue(self.frame_index)
-        self.timestamp.SetLabel(
-            f"{self.frame_index + 1} / {self.series.axis.n_frames}   {self.playback.time:.3f} s"
-        )
         self.slc.aux_matrices["fmri"] = display_frame(frame, self.series.value_range)[0]
         self.slc.to_show_aux = "fmri"
         Publisher.sendMessage("Reload actual slice")

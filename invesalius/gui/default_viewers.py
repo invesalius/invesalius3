@@ -21,7 +21,6 @@ import sys
 
 import wx
 import wx.aui
-import wx.lib.agw.fourwaysplitter as fws
 import wx.lib.colourselect as csel
 import wx.lib.platebtn as pbtn
 
@@ -47,6 +46,8 @@ class Panel(wx.Panel):
     def __init__(self, parent):
         wx.Panel.__init__(self, parent, pos=wx.Point(0, 50), size=wx.Size(744, 656))
 
+        self.fmri_timeline = None
+        self.SetSizer(wx.BoxSizer(wx.VERTICAL))
         self.__init_aui_manager()
         self.__bind_events_wx()
         self.__bind_events()
@@ -54,8 +55,10 @@ class Panel(wx.Panel):
         # self.__init_mix()
 
     def __init_aui_manager(self):
+        views = wx.Panel(self)
+        self.GetSizer().Add(views, 1, wx.EXPAND)
         self.aui_manager = wx.aui.AuiManager()
-        self.aui_manager.SetManagedWindow(self)
+        self.aui_manager.SetManagedWindow(views)
 
         # TODO: Testar mais e verificar melhor opcao
 
@@ -83,7 +86,7 @@ class Panel(wx.Panel):
         # problema: sash control soh aparece no sentido ertical
         # tentativa de solucionar problema seria utilizar Fixed, mas qdo se aciona maximizar nao maximiza inteiro
 
-        p1 = slice_viewer.Viewer(self, "AXIAL")
+        p1 = slice_viewer.Viewer(views, "AXIAL")
         s1 = (
             wx.aui.AuiPaneInfo()
             .Centre()
@@ -94,7 +97,7 @@ class Panel(wx.Panel):
             .CloseButton(False)
         )
 
-        p2 = slice_viewer.Viewer(self, "CORONAL")
+        p2 = slice_viewer.Viewer(views, "CORONAL")
         s2 = (
             wx.aui.AuiPaneInfo()
             .Centre()
@@ -105,7 +108,7 @@ class Panel(wx.Panel):
             .CloseButton(False)
         )
 
-        p3 = slice_viewer.Viewer(self, "SAGITAL")
+        p3 = slice_viewer.Viewer(views, "SAGITAL")
         s3 = (
             wx.aui.AuiPaneInfo()
             .Centre()
@@ -116,7 +119,7 @@ class Panel(wx.Panel):
             .CloseButton(False)
         )
 
-        p4 = VolumeViewerCover(self)
+        p4 = VolumeViewerCover(views)
         # p4 = volume_viewer.Viewer(self)
         s4 = (
             wx.aui.AuiPaneInfo()
@@ -167,7 +170,30 @@ class Panel(wx.Panel):
         Publisher.subscribe(self.OnSetTargetMode, "Set target mode")
         Publisher.subscribe(self.OnStartNavigation, "Start navigation")
         Publisher.subscribe(self.UpdateViewerCaption, "Update viewer caption")
+        Publisher.subscribe(self.UpdateFMRITimeline, "fMRI series changed")
         Publisher.subscribe(self._Exit, "Exit")
+
+    def UpdateFMRITimeline(self, mode):
+        active = mode.series is not None and mode.series.axis.n_frames > 1
+        if active and self.fmri_timeline is None:
+            from invesalius.gui.widgets.time_series_panel import TimeSeriesPanel
+
+            self.fmri_timeline = TimeSeriesPanel(self, _("fMRI time series"))
+            self.GetSizer().Add(self.fmri_timeline, 0, wx.EXPAND)
+        timeline = self.fmri_timeline
+        if timeline is None:
+            return
+        if active:
+            if timeline.playback is not mode.playback:
+                timeline.set_data(mode.playback, mode.series.global_rms, mode.set_frame, mode.tick)
+            timeline.set_datasets(
+                tuple(mode.dataset.GetItems()), mode.dataset.GetSelection(), mode.select_dataset
+            )
+            timeline.sync()
+        else:
+            timeline.clear()
+        timeline.Show(active)
+        self.Layout()
 
     def UpdateViewerCaption(self, viewer_name: str, caption: str):
         """Update the caption of a viewer pane.

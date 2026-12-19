@@ -62,8 +62,9 @@ class TimeSeriesPanel(wx.Panel):
     HEADER_Y = 0.9
     COLLAPSED_HEIGHT = 24
 
-    def __init__(self, parent):
+    def __init__(self, parent, title=None):
         super().__init__(parent)
+        self.title = title or _("EEG/MEG time series")
         self.playback = None
         self.on_seek = self.on_tick = None
         self.on_select_dataset = None
@@ -100,7 +101,7 @@ class TimeSeriesPanel(wx.Panel):
             "StartEvent", self._layout_chart
         )
         self.header = vtkTextActor()
-        self.header.SetInput("^ " + _("EEG/MEG time series"))
+        self.header.SetInput("^ " + self.title)
         self.header.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
         self.header.SetPosition(0.995, self.HEADER_Y)
         text = self.header.GetTextProperty()
@@ -139,7 +140,7 @@ class TimeSeriesPanel(wx.Panel):
         self.chart.GetAxis(vtkAxis.BOTTOM).SetLabelOffset(self.AXIS_LABEL_GAP)
         self.chart.SetHiddenAxisBorder(self.CHART_MARGIN)
         self.canvas.Enable(1)
-        self.canvas.SetName(_("EEG/MEG time series. Press H to hide or show the graph."))
+        self.canvas.SetName(self.title + ". " + _("Press H to hide or show the graph."))
         self.canvas.SetToolTip(_("Hide time series (H)"))
         self.canvas.Bind(wx.EVT_LEFT_DOWN, self._on_press)
         self.canvas.Bind(wx.EVT_MOTION, self._on_motion)
@@ -180,7 +181,7 @@ class TimeSeriesPanel(wx.Panel):
             button.SetName(name)
             button.SetToolTip(name)
         self.speed = wx.Choice(
-            body, choices=["0.01x", "0.05x", "0.1x", "0.25x", "0.5x", "1x", "2x"]
+            body, choices=["0.01x", "0.05x", "0.1x", "0.25x", "0.5x", "1x", "2x", "4x"]
         )
         self.speed.SetBackgroundColour(wx.Colour(25, 25, 25))
         self.speed.SetForegroundColour(wx.Colour(176, 176, 176))
@@ -555,7 +556,7 @@ class TimeSeriesPanel(wx.Panel):
                 else self.GRAPH_HEIGHT + self.AXIS_LABEL_GAP,
             )
         )
-        self.header.SetInput(("v " if self._collapsed else "^ ") + _("EEG/MEG time series"))
+        self.header.SetInput(("v " if self._collapsed else "^ ") + self.title)
         action = _("Show time series (H)") if self._collapsed else _("Hide time series (H)")
         self.canvas.SetToolTip(action)
         self.InvalidateBestSize()

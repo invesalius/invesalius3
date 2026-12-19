@@ -44,6 +44,7 @@ class FMRISeries:
 
     def prepare_display(self, progress):
         low = high = 0.0
+        self.global_rms = np.empty(self.axis.n_frames)
         for index in range(self.axis.n_frames):
             frame = self.read_frame(index)
             samples = frame[np.isfinite(frame)]
@@ -51,6 +52,7 @@ class FMRISeries:
                 raise ValueError(f"No finite functional samples in volume {index + 1}.")
             low = min(low, float(samples.min()))
             high = max(high, float(samples.max()))
+            self.global_rms[index] = np.sqrt(np.square(samples, dtype=np.float64).mean())
             if not progress(index + 1):
                 return False
         maximum = max(-low, high) or 1.0
