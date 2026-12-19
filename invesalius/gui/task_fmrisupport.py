@@ -115,7 +115,7 @@ class TaskPanel(wx.Panel):
             control.Disable()
         self.dataset.UnsetToolTip()
         Publisher.sendMessage("fMRI series changed", mode=self)
-        self.slc.fmri_slice = None
+        self.slc.aux_slice_readers.pop("fmri", None)
         self.slc.aux_matrices_colours.pop("fmri", None)
         if self.slc.to_show_aux == "fmri":
             self.slc.to_show_aux = ""
@@ -289,7 +289,7 @@ class TaskPanel(wx.Panel):
 
     def show_frame(self, frame):
         self.frame_index = self.playback.index
-        self.slc.fmri_slice = frame
+        self.slc.aux_slice_readers["fmri"] = frame
         self.slc.to_show_aux = "fmri"
         Publisher.sendMessage("Reload actual slice")
 
