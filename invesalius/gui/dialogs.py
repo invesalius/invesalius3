@@ -94,8 +94,8 @@ import invesalius.data.coregistration as dcr
 import invesalius.data.imagedata_utils as img_utils
 import invesalius.data.polydata_utils as pu
 import invesalius.data.transformations as tr
-import invesalius.data.vtk_utils as vtku
 import invesalius.gui.widgets.gradient as grad
+import invesalius.navigation.scalp_sampling as sampling
 import invesalius.session as ses
 import invesalius.utils as utils
 from invesalius import inv_paths
@@ -105,6 +105,7 @@ from invesalius.gui.widgets.fiducial_buttons import OrderedFiducialButtons
 from invesalius.gui.widgets.inv_spinctrl import InvFloatSpinCtrl, InvSpinCtrl
 from invesalius.i18n import tr as _
 from invesalius.math_utils import inner1d
+from invesalius.navigation.fiducial_sides import EarCheck, ear_order, scanner_affine
 from invesalius.pubsub import pub as Publisher
 
 if TYPE_CHECKING:
@@ -4598,6 +4599,7 @@ class ICPCorregistrationDialog(wx.Dialog):
 
         self.tracker = tracker
         self.m_change = navigation.m_change
+        self.landmarks = navigation.all_fiducials[:3, :3].copy()
         self.ref_mode_id = navigation.GetReferenceMode()
         self.obj_ref_id = 2
         self.obj_name = None
@@ -4618,9 +4620,8 @@ class ICPCorregistrationDialog(wx.Dialog):
             self,
             wx.GetApp().GetTopWindow(),
             -1,
-            _("Refine Corregistration"),
-            size=(380, 440),
-            style=wx.DEFAULT_DIALOG_STYLE | wx.FRAME_FLOAT_ON_PARENT | wx.STAY_ON_TOP,
+            _("Refine coregistration"),
+            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER | wx.MAXIMIZE_BOX,
         )
 
         self.proj = prj.Project()
@@ -4628,7 +4629,28 @@ class ICPCorregistrationDialog(wx.Dialog):
         self._init_gui()
 
     def _init_gui(self) -> None:
-        self.interactor = wxVTKRenderWindowInteractor(self, -1, size=self.GetSize())
+        gap = self.FromDIP(8)
+        margin = self.FromDIP(16)
+        self.combo_surface_name = wx.Choice(
+            self,
+            choices=[
+                str(self.proj.surface_dict[i].name) for i in range(len(self.proj.surface_dict))
+            ],
+        )
+        # A long imported filename must not determine the minimum dialog width.
+        self.combo_surface_name.SetMinSize((self.FromDIP(180), -1))
+        self.combo_surface_name.Bind(wx.EVT_CHOICE, self.OnComboName)
+        scalp = self.proj.GetScalpSurface()
+        self.combo_surface_name.SetSelection(scalp.index if scalp is not None else 0)
+
+        self.mode_choice = wx.Choice(self, choices=[_("Affine"), _("Similarity"), _("Rigid body")])
+        self.mode_choice.SetSelection(self.icp_mode)
+        self.mode_choice.SetToolTip(_("Choose the registration mode:"))
+        self.mode_choice.Bind(wx.EVT_CHOICE, self.OnChoiceICPMethod)
+
+        self.interactor = wxVTKRenderWindowInteractor(
+            self, -1, size=self.FromDIP(wx.Size(280, 160))
+        )
         self.interactor.Enable(1)
         self.ren = vtkRenderer()
         self.interactor.GetRenderWindow().AddRenderer(self.ren)
@@ -4636,93 +4658,253 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.HandleContinuousAcquisition, self.timer)
 
-        txt_surface = wx.StaticText(self, -1, _("Select the surface:"))
-        txt_mode = wx.StaticText(self, -1, _("Registration mode:"))
-
-        combo_surface_name = wx.ComboBox(
-            self, -1, size=(210, 23), style=wx.CB_DROPDOWN | wx.CB_READONLY
+        self.create_point = wx.Button(self, label=_("Create point"))
+        self.create_point.Bind(wx.EVT_BUTTON, self.CreatePoint)
+        self.cont_point = wx.ToggleButton(self, label=_("Continuous acquisition"))
+        self.cont_point.Bind(
+            wx.EVT_TOGGLEBUTTON, partial(self.OnContinuousAcquisitionButton, btn=self.cont_point)
         )
-        if sys.platform != "win32":
-            combo_surface_name.SetWindowVariant(wx.WINDOW_VARIANT_SMALL)
-        combo_surface_name.Bind(wx.EVT_COMBOBOX, self.OnComboName)
-        for n in range(len(self.proj.surface_dict)):
-            combo_surface_name.Insert(str(self.proj.surface_dict[n].name), n)
-
-        self.combo_surface_name = combo_surface_name
-
-        scalp = self.proj.GetScalpSurface()
-        combo_surface_name.SetSelection(scalp.index if scalp is not None else 0)
-
-        tooltip = _("Choose the registration mode:")
-        choice_icp_method = wx.ComboBox(
-            self,
-            -1,
-            "",
-            size=(100, 23),
-            choices=([_("Affine"), _("Similarity"), _("RigidBody")]),
-            style=wx.CB_DROPDOWN | wx.CB_READONLY,
+        self.btn_reset = wx.Button(self, label=_("Reset points"))
+        self.btn_reset.Bind(wx.EVT_BUTTON, self.OnResetPoints)
+        self.collect_points = wx.StaticText(
+            self, label=_("Points collected: %d") % 0, style=wx.ALIGN_RIGHT | wx.ST_NO_AUTORESIZE
         )
-        choice_icp_method.SetSelection(self.icp_mode)
-        choice_icp_method.SetToolTip(tooltip)
-        choice_icp_method.Bind(wx.EVT_COMBOBOX, self.OnChoiceICPMethod)
-
-        # Buttons to acquire and remove points
-        self.create_point = create_point = wx.Button(self, -1, label=_("Create point"))
-        create_point.Bind(wx.EVT_BUTTON, self.CreatePoint)
-
-        cont_point = wx.ToggleButton(self, -1, label=_("Continuous acquisition"))
-        cont_point.Bind(
-            wx.EVT_TOGGLEBUTTON, partial(self.OnContinuousAcquisitionButton, btn=cont_point)
+        self.collect_points.SetFont(self.GetFont().Bold())
+        self.collect_points.SetMinSize(
+            (self.collect_points.GetTextExtent(_("Points collected: %d") % 9999).width, -1)
         )
-        self.cont_point = cont_point
 
-        btn_reset = wx.Button(self, -1, label=_("Reset points"))
-        btn_reset.Bind(wx.EVT_BUTTON, self.OnResetPoints)
-
-        btn_apply_icp = wx.Button(self, -1, label=_("Apply registration"))
-        btn_apply_icp.Bind(wx.EVT_BUTTON, self.OnICP)
-        btn_apply_icp.Enable(False)
-        self.btn_apply_icp = btn_apply_icp
+        self.btn_apply_icp = wx.Button(self, label=_("Apply registration"))
+        self.btn_apply_icp.Bind(wx.EVT_BUTTON, self.OnICP)
+        self.btn_apply_icp.Disable()
 
         self.btn_check = wx.Button(self, label=_("Check point"))
         self.btn_check.SetToolTip(_("Measure a new scalp point without using it for registration."))
         self.btn_check.Bind(wx.EVT_BUTTON, self.OnCheckPoint)
         self.btn_check.Disable()
 
-        tooltip = _("Refine done")
-        btn_ok = wx.Button(self, wx.ID_OK, _("Done"))
-        btn_ok.SetToolTip(tooltip)
-        btn_ok.Enable(False)
-        self.btn_ok = btn_ok
+        self.btn_ok = wx.Button(self, wx.ID_OK, _("Done"))
+        self.btn_ok.Disable()
+        buttons = wx.StdDialogButtonSizer()
+        buttons.AddButton(self.btn_ok)
+        buttons.AddButton(wx.Button(self, wx.ID_CANCEL))
+        buttons.Realize()
 
-        btn_cancel = wx.Button(self, wx.ID_CANCEL)
-        btn_cancel.SetHelpText("")
+        # Keep the selectors aligned with the viewport and the guidance column.
+        body = wx.FlexGridSizer(cols=2, hgap=margin, vgap=gap)
+        body.AddGrowableCol(0)
+        body.AddGrowableRow(2)
+        body.Add(wx.StaticText(self, label=_("Select the surface:")))
+        body.Add(wx.StaticText(self, label=_("Registration mode:")))
+        body.Add(self.combo_surface_name, 0, wx.EXPAND)
+        body.Add(self.mode_choice, 0, wx.EXPAND)
+        body.Add(self.interactor, 0, wx.EXPAND)
+        body.Add(self._sampling_panel(), 0, wx.EXPAND)
 
-        top_sizer = wx.FlexGridSizer(rows=2, cols=2, hgap=50, vgap=5)
-        top_sizer.AddMany([txt_surface, txt_mode, combo_surface_name, choice_icp_method])
+        acquisition = wx.BoxSizer(wx.HORIZONTAL)
+        for control in (self.create_point, self.cont_point, self.btn_reset):
+            acquisition.Add(control, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, gap)
+        acquisition.AddStretchSpacer()
+        acquisition.Add(self.collect_points, 0, wx.ALIGN_CENTER_VERTICAL)
 
-        btn_acqui_sizer = wx.FlexGridSizer(rows=1, cols=3, hgap=15, vgap=15)
-        btn_acqui_sizer.AddMany([create_point, cont_point, btn_reset])
-
-        btn_ok_sizer = wx.FlexGridSizer(rows=1, cols=4, hgap=10, vgap=20)
-        btn_ok_sizer.AddMany([btn_apply_icp, self.btn_check, btn_ok, btn_cancel])
-
-        btn_sizer = wx.FlexGridSizer(rows=2, cols=1, hgap=50, vgap=20)
-        btn_sizer.AddMany(
-            [(btn_acqui_sizer, 1, wx.ALIGN_CENTER_HORIZONTAL), (btn_ok_sizer, 1, wx.ALIGN_RIGHT)]
+        self.fit_summary = wx.StaticText(self)
+        self.fit_summary.Hide()
+        footer = wx.BoxSizer(wx.HORIZONTAL)
+        footer.Add(self.btn_apply_icp, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, gap)
+        footer.Add(self.btn_check, 0, wx.ALIGN_CENTER_VERTICAL)
+        self.progress = wx.Gauge(self)
+        self.progress.SetMinSize((self.FromDIP(48), -1))
+        self.progress.Hide()
+        footer.Add(
+            self.progress,
+            1,
+            wx.ALIGN_CENTER_VERTICAL | wx.LEFT | wx.RIGHT | wx.RESERVE_SPACE_EVEN_IF_HIDDEN,
+            margin,
         )
+        footer.Add(buttons, 0, wx.ALIGN_CENTER_VERTICAL)
 
-        self.progress = wx.Gauge(self, -1)
+        content = wx.BoxSizer(wx.VERTICAL)
+        content.Add(body, 1, wx.EXPAND)
+        content.Add(acquisition, 0, wx.EXPAND | wx.TOP, gap)
+        content.Add(wx.StaticLine(self), 0, wx.EXPAND | wx.TOP | wx.BOTTOM, margin)
+        content.Add(self.fit_summary, 0, wx.EXPAND | wx.BOTTOM, gap)
+        content.Add(footer, 0, wx.EXPAND)
+        main = wx.BoxSizer(wx.VERTICAL)
+        main.Add(content, 1, wx.EXPAND | wx.ALL, margin)
+        self.SetSizer(main)
 
-        main_sizer = wx.BoxSizer(wx.VERTICAL)
-        main_sizer.Add(top_sizer, 0, wx.LEFT | wx.TOP | wx.BOTTOM, 10)
-        main_sizer.Add(self.interactor, 0, wx.EXPAND)
-        main_sizer.Add(btn_sizer, 0, wx.EXPAND | wx.GROW | wx.LEFT | wx.TOP | wx.BOTTOM, 10)
-        main_sizer.Add(self.progress, 0, wx.EXPAND | wx.ALL, 5)
+        # Size against the monitor hosting the main window, including taskbar and frame.
+        display = wx.Display(self.GetParent()) if self.GetParent() else wx.Display()
+        area = display.GetClientArea()
+        preferred = self.ClientToWindowSize(self.FromDIP(wx.Size(880, 620)))
+        self.summary_width = main.GetMinSize().width - 2 * margin
+        minimum = self.ClientToWindowSize(main.GetMinSize())
+        # Allow space for both lines of results even at the smallest window size.
+        minimum.height += 2 * self.GetCharHeight() + gap
+        self.SetMinSize(minimum)
+        self.SetSize(
+            max(minimum.width, min(preferred.width, area.width - margin)),
+            max(minimum.height, min(preferred.height, area.height - margin)),
+        )
+        self.CentreOnParent()
+        self.Layout()
+        self._select_surface(self.combo_surface_name.GetSelection())
 
-        self.SetSizer(main_sizer)
-        main_sizer.Fit(self)
-        self._select_surface(combo_surface_name.GetSelection())
+    def _sampling_panel(self):
+        self.region_ids = []
+        self.region_names = (
+            _("Forehead"),
+            _("Left temporal"),
+            _("Right temporal"),
+            _("Left parietal"),
+            _("Right parietal"),
+            _("Occipital"),
+            _("Vertex"),
+        )
+        gap = self.FromDIP(8)
+        side = wx.ScrolledWindow(self, style=wx.VSCROLL | wx.TAB_TRAVERSAL | wx.BORDER_NONE)
+        side.SetScrollRate(0, self.GetCharHeight())
+        panel = wx.BoxSizer(wx.VERTICAL)
+        self.guided = wx.CheckBox(side, label=_("Guided sampling"))
+        self.guided.SetFont(self.GetFont().Bold())
+        self.guidance_requested = True
+        self.guided.SetToolTip(_("Targets are suggestions. Reset points to change sampling mode."))
+        self.guided.Bind(wx.EVT_CHECKBOX, self._toggle_guidance)
+        panel.Add(self.guided, 0, wx.BOTTOM, gap * 2)
+        self.coverage_label = wx.StaticText(side, label=_("Coverage"))
+        self.coverage_bar = wx.Gauge(side)
+        panel.Add(self.coverage_label, 0, wx.EXPAND | wx.BOTTOM, gap)
+        panel.Add(self.coverage_bar, 0, wx.EXPAND | wx.BOTTOM, gap * 2)
+        self.hint = wx.StaticText(side)
+        self.hint.SetFont(self.GetFont().Bold())
+        self.hint.SetToolTip(
+            _(
+                "Cyan marks the suggested region before its first point. "
+                "Yellow means sampling has started. Green means the goal is met. "
+                "Gray is outside the sampling area."
+            )
+        )
+        panel.Add(self.hint, 0, wx.EXPAND | wx.BOTTOM, gap * 2)
+
+        grid = wx.FlexGridSizer(cols=3, hgap=gap, vgap=gap)
+        grid.AddGrowableCol(1)
+        self.rows = []
+        for name in self.region_names:
+            swatch = wx.Panel(side, size=self.FromDIP(wx.Size(12, 12)))
+            count = wx.StaticText(
+                side, label="000 / 00", style=wx.ALIGN_RIGHT | wx.ST_NO_AUTORESIZE
+            )
+            grid.Add(swatch, 0, wx.ALIGN_CENTER_VERTICAL)
+            grid.Add(wx.StaticText(side, label=name), 0, wx.ALIGN_CENTER_VERTICAL)
+            grid.Add(count, 0, wx.EXPAND)
+            self.rows.append((swatch, count))
+        panel.Add(grid, 0, wx.EXPAND)
+        panel.AddStretchSpacer()
+        self.vertex_button = wx.Button(side, label=_("Set vertex from probe"))
+        self.vertex_button.SetToolTip(
+            _("Touch the crown to orient the map. This point is not used for ICP.")
+        )
+        self.vertex_button.Bind(wx.EVT_BUTTON, self._set_vertex)
+        panel.Add(self.vertex_button, 0, wx.EXPAND | wx.TOP, gap * 2)
+        side.SetSizer(panel)
+        self.hint_width = max(self.FromDIP(232), panel.GetMinSize().width)
+        scrollbar = wx.SystemSettings.GetMetric(wx.SYS_VSCROLL_X, side)
+        side.SetMinSize((self.hint_width + max(0, scrollbar), self.FromDIP(160)))
+        return side
+
+    def _set_hint(self, message):
+        self.hint.SetLabel(message)
+        self.hint.Wrap(self.hint_width)
+        side = self.hint.GetParent()
+        side.FitInside()
+        side.Layout()
+
+    def _clear_regions(self, message):
+        self.coverage_label.SetLabel(_("Coverage"))
+        self.coverage_bar.SetValue(0)
+        self.coverage_bar.Disable()
+        self._set_hint(message)
+        for swatch, count in self.rows:
+            swatch.SetBackgroundColour(wx.Colour(156, 156, 156))
+            swatch.Refresh()
+            count.SetLabel("—")
+
+    def _prepare_regions(self, crown=None):
+        affine = scanner_affine()
+        check = ear_order(self.landmarks, affine)
+        if check.needs_review or check == EarCheck.PENDING:
+            self._clear_regions(_("Freehand mode.\nCheck image fiducials."))
+            return
+        self.vertex_button.Enable()
+        if crown is None and check != EarCheck.CONSISTENT:
+            self._clear_regions(
+                _("Freehand mode.\nVerify ear sides and set the vertex for guidance.")
+            )
+            return
+        # Refine uses VTK coordinates. The scanner affine takes image coordinates.
+        to_ras = affine @ np.diag([1, -1, 1, 1]) if crown is None else None
+        try:
+            frame = sampling.HeadRegions(self.landmarks * [1, -1, 1], to_ras, crown=crown)
+            self.overlay = sampling.RegionOverlay(self.surface, frame)
+        except ValueError as error:
+            self._set_hint(str(error))
+            return
+        if crown is not None:
+            self.guidance_requested = True
+        self.guided.SetValue(self.guidance_requested)
+        self._update_regions()
+        self.interactor.Render()
+
+    def _set_vertex(self, evt):
+        if self.point_coord or self.locator is None:
+            return
+        self.timer.Stop()
+        self.cont_point.SetValue(False)
+        point = self.GetCurrentCoord()
+        if point is None:
+            self._set_hint(_("Probe or head not visible."))
+            return
+        nearest, distance = self._closest(point)
+        if distance >= 20:
+            self._set_hint(_("Touch the scalp at the vertex."))
+            return
+        self._prepare_regions(nearest)
+
+    def _toggle_guidance(self, evt):
+        self.guidance_requested = self.guided.GetValue()
+        self._update_regions()
+        self.interactor.Render()
+
+    def _update_regions(self, keep=None):
+        self.guided.Enable(not self.point_coord)
+        self.vertex_button.Enable(not self.point_coord)
+        mapper = self.obj_actor.GetMapper()
+        if not self.guided.GetValue():
+            mapper.SetInputData(self.surface)
+            mapper.ScalarVisibilityOff()
+            self._clear_regions(_("Freehand mode."))
+            return
+        labels = np.asarray(self.region_ids, dtype=int)
+        if keep is not None:
+            labels = labels[keep]
+        state = sampling.coverage(labels, self.overlay.available)
+        self.overlay.update(mapper, state)
+        for i, (swatch, count) in enumerate(self.rows):
+            swatch.SetBackgroundColour(wx.Colour(*(int(v * 255) for v in state.color(i))))
+            swatch.Refresh()
+            count.SetLabel(f"{state.counts[i]} / {state.goals[i]}" if state.goals[i] else "—")
+        title = _("Coverage") if keep is None else _("Inlier coverage")
+        self.coverage_label.SetLabel(
+            f"{title}  {state.progress}%  ({state.credited}/{state.goals.sum()})"
+        )
+        self.coverage_label.Wrap(self.hint_width)
+        self.coverage_bar.Enable()
+        self.coverage_bar.SetValue(state.progress)
+        i = state.next_region
+        self.suggestion = (
+            _("Next: %s") % self.region_names[i] if i is not None else _("Sampling goals met")
+        )
+        self._set_hint(self.suggestion)
 
     def LoadActor(self) -> None:
         """
@@ -4738,46 +4920,29 @@ class ICPCorregistrationDialog(wx.Dialog):
         obj_actor.SetMapper(mapper)
         self.obj_actor = obj_actor
 
-        poses_recorded = vtku.Text()
-        poses_recorded.SetSize(const.TEXT_SIZE_LARGE)
-        poses_recorded.SetPosition((const.X, const.Y))
-        poses_recorded.ShadowOff()
-        poses_recorded.SetValue("Poses recorded: ")
-
-        collect_points = vtku.Text()
-        collect_points.SetSize(const.TEXT_SIZE_LARGE)
-        collect_points.SetPosition((const.X + 0.35, const.Y))
-        collect_points.ShadowOff()
-        collect_points.SetValue("0")
-        self.collect_points = collect_points
-
-        txt_markers_not_detected = vtku.Text()
-        txt_markers_not_detected.SetSize(const.TEXT_SIZE_LARGE)
-        txt_markers_not_detected.SetPosition((const.X + 0.50, const.Y))
-        txt_markers_not_detected.ShadowOff()
-        txt_markers_not_detected.SetColour((1, 0, 0))
-        txt_markers_not_detected.SetValue("Markers not detected")
-        txt_markers_not_detected.actor.VisibilityOff()
-        self.txt_markers_not_detected = txt_markers_not_detected.actor
-
         self.ren.AddActor(obj_actor)
-        self.ren.AddActor(poses_recorded.actor)
-        self.ren.AddActor(collect_points.actor)
-        self.ren.AddActor(txt_markers_not_detected.actor)
         self.ren.ResetCamera()
         self.interactor.Render()
 
     def RemoveAllActors(self) -> None:
         self.ren.RemoveAllViewProps()
         self.point_coord = []
+        self.region_ids.clear()
         self.actors_transformed_points = []
         self._invalidate_fit()
-        self.progress.SetValue(0)
-        self.btn_apply_icp.Enable(False)
+        self.btn_apply_icp.Disable()
 
     def GetCurrentCoord(self):
         coord_raw, visible = self.tracker.TrackerCoordinates.GetCoordinates()
-        if coord_raw is None or not (visible[0] and visible[1]):
+        required = 2 if self.ref_mode_id else 1
+        if (
+            coord_raw is None
+            or coord_raw.ndim != 2
+            or coord_raw[:required].shape != (required, 6)
+            or len(visible) < required
+            or not all(visible[:required])
+            or not np.isfinite(coord_raw[:required]).all()
+        ):
             return None
         coord, _ = dcr.corregistrate_probe(self.m_change, None, coord_raw, self.ref_mode_id)
         if not np.isfinite(coord[:3]).all():
@@ -4822,12 +4987,11 @@ class ICPCorregistrationDialog(wx.Dialog):
         if len(self.point_coord) >= 5 and self.btn_apply_icp.IsEnabled() is False:
             self.btn_apply_icp.Enable(True)
 
-        if self.progress.GetValue() != 0:
-            self.SetProgress(0)
-
     def SetProgress(self, progress: float) -> None:
         self.progress.SetValue(int(progress * 100))
-        self.interactor.Render()
+        if self.progress.Show(0 < progress < 1):
+            self.Layout()
+        self.progress.Update()
 
     def vtkmatrix_to_numpy(self, matrix: vtkMatrix4x4) -> np.ndarray:
         """
@@ -4879,14 +5043,24 @@ class ICPCorregistrationDialog(wx.Dialog):
 
         return np.mean(pdist(points))
 
-    def _distance(self, point):
+    def _closest(self, point):
+        nearest = [0.0] * 3
         distance_squared = mutable(0.0)
-        self.locator.FindClosestPoint(point, [0.0] * 3, mutable(0), mutable(0), distance_squared)
-        return np.sqrt(float(distance_squared))
+        self.locator.FindClosestPoint(point, nearest, mutable(0), mutable(0), distance_squared)
+        return nearest, np.sqrt(float(distance_squared))
+
+    def _distance(self, point):
+        return self._closest(point)[1]
 
     def _select_surface(self, index):
+        self.combo_surface_name.SetToolTip(self.combo_surface_name.GetStringSelection())
         self.timer.Stop()
         self.cont_point.SetValue(False)
+        self.overlay = None
+        self.guided.Disable()
+        self.guided.SetValue(False)
+        self.vertex_button.Disable()
+        self._clear_regions(_("Preparing surface…"))
         self.RemoveAllActors()
         self.initial_focus = None
         self.locator = self._surface_locators.get(index)
@@ -4895,6 +5069,7 @@ class ICPCorregistrationDialog(wx.Dialog):
         if self.locator is not None:
             self.surface = self.locator.GetDataSet()
             self.LoadActor()
+            self._prepare_regions()
             return
 
         self.surface = self.proj.surface_dict[index].polydata or vtkPolyData()
@@ -4915,6 +5090,7 @@ class ICPCorregistrationDialog(wx.Dialog):
             if not self.surface.GetNumberOfPolys():
                 raise ValueError(_("No outer scalp faces found. Select another surface."))
         except (ValueError, RuntimeError, TypeError) as error:
+            self._clear_regions(_("Select another surface."))
             wx.MessageBox(str(error), _("Refine"), wx.OK | wx.ICON_ERROR, self)
             return
 
@@ -4925,6 +5101,7 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.obj_actor.GetMapper().SetInputData(self.surface)
         self.ren.ResetCamera()
         self.interactor.Render()
+        self._prepare_regions()
         self.create_point.Enable()
         self.cont_point.Enable()
         if self.surface.GetNumberOfPoints() < 0.7 * original.GetNumberOfPoints():
@@ -4935,18 +5112,26 @@ class ICPCorregistrationDialog(wx.Dialog):
 
     def _invalidate_fit(self):
         self.m_icp = None
+        self.check_distances = []
+        if self.fit_summary.Hide():
+            self.Layout()
+        self.collect_points.SetLabel(_("Points collected: %d") % len(self.point_coord))
+        self.btn_reset.Enable(bool(self.point_coord))
         self.btn_ok.Disable()
         self.btn_check.Disable()
         for actor in self.actors_transformed_points:
             self.ren.RemoveActor(actor)
         self.actors_transformed_points.clear()
         if self.point_coord:
-            self.collect_points.SetValue(str(len(self.point_coord)))
+            if self.overlay is not None:
+                self._update_regions()
+            else:
+                self.vertex_button.Disable()
 
     def OnChoiceICPMethod(self, evt: wx.CommandEvent) -> None:
         self.icp_mode = evt.GetSelection()
         self._invalidate_fit()
-        self.SetProgress(0)
+        self.interactor.Render()
 
     def OnCheckPoint(self, evt):
         point = self.GetCurrentCoord()
@@ -4954,9 +5139,19 @@ class ICPCorregistrationDialog(wx.Dialog):
             wx.MessageBox(_("Probe or head not visible to tracker!"), _("Refine"))
             return
         transformed = self.m_icp[:3, :3] @ point + self.m_icp[:3, 3]
+        before, after = self._distance(point), self._distance(transformed)
+        if before >= 20:
+            ReportICPPointError()
+            return
+        self.check_distances.append((before, after))
+        mean_before, mean_after = np.mean(self.check_distances, axis=0)
         wx.MessageBox(
-            _("Distance to scalp at a new point\nBefore %.2f mm\nAfter %.2f mm")
-            % (self._distance(point), self._distance(transformed)),
+            _("Distance to scalp before and after registration (mm)")
+            + "\n"
+            + _("Last check: %.2f → %.2f") % (before, after)
+            + "\n"
+            + _("Mean over %d checks: %.2f → %.2f")
+            % (len(self.check_distances), mean_before, mean_after),
             _("Check point"),
         )
 
@@ -4978,16 +5173,30 @@ class ICPCorregistrationDialog(wx.Dialog):
             return
         point = self.GetCurrentCoord()
         if point is None:
-            self.txt_markers_not_detected.VisibilityOn()
-            self.interactor.Render()
+            self._set_hint(_("Probe or head not visible."))
             return
-        self.txt_markers_not_detected.VisibilityOff()
-        if self._distance(point) >= 20:
+        nearest, distance = self._closest(point)
+        if distance >= 20:
             self.cont_point.SetValue(False)
             self.timer.Stop()
             ReportICPPointError()
             return
-        self.AddMarker(3, (1, 0, 0), point)
+        guided = self.overlay is not None and self.guided.GetValue()
+        if self.point_coord and np.any(
+            np.linalg.norm(np.asarray(self.point_coord) - point, axis=1) < 3
+        ):
+            title = self.suggestion if guided else _("Freehand mode.")
+            self._set_hint(title + "\n" + _("Move at least 3 mm."))
+            return
+        if guided:
+            region = self.overlay.regions.classify([nearest])[0]
+            if region == sampling.OTHER or not self.overlay.available[region]:
+                self._set_hint(self.suggestion + "\n" + _("Move to a colored region."))
+                return
+            self.region_ids.append(region)
+        else:
+            self._set_hint(_("Freehand mode."))
+        self.AddMarker(3, (0, 0.3, 1) if guided else (1, 0, 0), point)
         self.SetCameraVolume(point)
 
     def OnResetPoints(self, evt: wx.CommandEvent) -> None:
@@ -4998,6 +5207,11 @@ class ICPCorregistrationDialog(wx.Dialog):
 
         self.RemoveAllActors()
         self.LoadActor()
+        if self.overlay is not None:
+            self._update_regions()
+            self.interactor.Render()
+        elif self.locator is not None:
+            self._prepare_regions()
 
     def _fit(self, points):
         required_rank = 3 if self.icp_mode == 0 else 2
@@ -5052,7 +5266,7 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.m_icp = matrix
         self.prev_error = np.mean([self._distance(p) for p in points])
         self.final_error = np.mean([self._distance(p) for p in transformed_points])
-        for p in transformed_points[keep]:
+        for p, used in zip(transformed_points, keep):
             point = vtkSphereSource()
             point.SetCenter(p)
             point.SetRadius(3)
@@ -5064,7 +5278,7 @@ class ICPCorregistrationDialog(wx.Dialog):
 
             actor = vtkActor()
             actor.SetMapper(mapper)
-            actor.GetProperty().SetColor((0, 1, 0))
+            actor.GetProperty().SetColor((0, 1, 0) if used else (1, 0.5, 0))
             self.actors_transformed_points.append(actor)
 
             self.ren.AddActor(actor)
@@ -5072,12 +5286,18 @@ class ICPCorregistrationDialog(wx.Dialog):
         if self.CheckTransformedPointsDistribution(transformed_points[keep]) <= 25:
             ReportICPDistributionError()
 
-        self.collect_points.SetValue(f"{keep.sum()}/{len(points)}")
-        self.btn_check.SetToolTip(
-            _("%d of %d points used. Check a new scalp point without changing the fit.")
-            % (keep.sum(), len(points))
+        self.fit_summary.SetLabel(
+            _("Mean scalp distance (all points): %.2f → %.2f mm")
+            % (self.prev_error, self.final_error)
+            + "\n"
+            + _("Used (green): %d   Excluded (orange): %d") % (keep.sum(), (~keep).sum())
         )
+        self.fit_summary.Wrap(self.summary_width)
+        self.fit_summary.Show()
+        if self.region_ids:
+            self._update_regions(keep)
         self.SetProgress(1)
+        self.interactor.Render()
         self.btn_check.Enable()
         self.btn_ok.Enable(True)
 

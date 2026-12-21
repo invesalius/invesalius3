@@ -25,6 +25,7 @@ import wx
 import invesalius.data.bases as db
 import invesalius.gui.dialogs as dlg
 import invesalius.session as ses
+from invesalius.i18n import tr as _
 from invesalius.utils import Singleton
 
 if TYPE_CHECKING:
@@ -66,42 +67,43 @@ class IterativeClosestPoint(metaclass=Singleton):
         self.icp_fre = state["icp_fre"]
 
     def RegisterICP(self, navigation: "Navigation", tracker: "Tracker") -> None:
-        # If ICP is already in use, return.
-        if self.use_icp:
+        # The navigation thread uses a snapshot of the correction taken at startup.
+        if tracker.TrackerCoordinates.nav_status:
+            wx.MessageBox(_("Stop navigation before refining the registration."), _("Refine"))
+            return
+        if navigation.m_change is None or getattr(navigation, "fre", None) is None:
+            wx.MessageBox(_("Complete image and patient registration first."), _("Refine"))
+            return
+        if not self.use_icp and not dlg.ICPcorregistration(navigation.fre):
             return
 
-        # Show dialog to ask whether to use ICP. If not, return.
-        if not dlg.ICPcorregistration(navigation.fre):
-            return
-
-        # Show dialog to register ICP.
+        # Refine samples are based on m_change, without the previous ICP correction.
         dialog = dlg.ICPCorregistrationDialog(navigation=navigation, tracker=tracker)
+        try:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            candidate, _points, _actors, prev_error, final_error = dialog.GetValue()
+        finally:
+            dialog.Destroy()
 
-        success = dialog.ShowModal()
-        self.m_icp, point_coord, transformed_points, prev_error, final_error = dialog.GetValue()
-
-        dialog.Destroy()
-
-        if success != wx.ID_OK or self.m_icp is None:
-            self.use_icp = False
+        if candidate is None:
             return
-
-        # TODO: checkbox in the dialog to transfer the icp points to 3D viewer
-
-        self.use_icp = True
-        dlg.ReportICPerror(prev_error, final_error)
-
-        # Compute FRE (fiducial registration error).
-        ref_mode_id = navigation.GetReferenceMode()
-        self.icp_fre = db.calculate_fre(
+        fre = db.calculate_fre(
             tracker.tracker_fiducials_raw,
             navigation.all_fiducials,
-            ref_mode_id,
+            navigation.GetReferenceMode(),
             navigation.m_change,
-            self.m_icp,
+            candidate,
         )
+        if not np.isfinite(fre):
+            wx.MessageBox(
+                _("Invalid landmark error. The registration was not changed."), _("Refine")
+            )
+            return
 
-        self.SetICP(navigation, self.use_icp)
+        self.m_icp, self.icp_fre = candidate, fre
+        self.SetICP(navigation, True)
+        dlg.ReportICPerror(prev_error, final_error)
 
     def SetICP(self, navigation: "Navigation", use_icp: bool) -> None:
         self.use_icp = use_icp

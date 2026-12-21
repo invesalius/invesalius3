@@ -65,6 +65,7 @@ from invesalius.data.visualization.surface_painting_visualizer import SurfacePai
 from invesalius.gui import deep_learning_seg_dialog
 from invesalius.gui.widgets.fiducial_buttons import OrderedFiducialButtons
 from invesalius.i18n import tr as _
+from invesalius.navigation.fiducial_sides import EarCheck, check_image_ears
 from invesalius.navigation.navigation import NavigationHub
 from invesalius.navigation.robot import RobotObjective
 from invesalius.pubsub import pub as Publisher
@@ -387,8 +388,10 @@ class CoregistrationPanel(wx.Panel):
         self.book.SetSelection(const.IMPORTS_PAGE)
 
     def OnPageChanging(self, evt):
-        # page = evt.GetOldSelection()
-        pass
+        if 0 <= evt.GetOldSelection() <= const.IMAGE_PAGE < evt.GetSelection():
+            page = evt.GetEventObject().GetPage(const.IMAGE_PAGE)
+            if self.image.AreImageFiducialsSet() and not page.ConfirmEarSides():
+                evt.Veto()
 
     def OnPageChanged(self, evt):
         old_page = evt.GetOldSelection()
@@ -407,6 +410,9 @@ class CoregistrationPanel(wx.Panel):
 
             show_warning(_("InVesalius 3"), _("Please import image first."))
             return
+
+        if new_page == const.IMAGE_PAGE:
+            evt.GetEventObject().GetPage(const.IMAGE_PAGE).UpdateNextButton()
 
         # old page validations
         if old_page <= const.IMAGE_PAGE and new_page > const.IMAGE_PAGE:
@@ -1137,6 +1143,12 @@ class ImagePage(wx.Panel):
         back_button.Bind(wx.EVT_BUTTON, partial(self.OnBack))
         self.back_button = back_button
 
+        self.ear_status = wx.StaticText(
+            self,
+            label=_("Use the patient's left and right."),
+            size=(-1, self.GetCharHeight() * 2 + 8),
+            style=wx.ALIGN_CENTER_HORIZONTAL | wx.ST_NO_AUTORESIZE,
+        )
         top_sizer = wx.BoxSizer(wx.HORIZONTAL)
         top_sizer.AddMany([(start_button), (reset_button)])
 
@@ -1172,6 +1184,7 @@ class ImagePage(wx.Panel):
             [
                 (top_sizer, 0, wx.ALIGN_CENTER_HORIZONTAL | wx.ALL, 10),
                 (sizer, 0, wx.ALIGN_CENTER_HORIZONTAL | wx.LEFT | wx.RIGHT, 5),
+                (self.ear_status, 0, wx.EXPAND | wx.ALL, 5),
                 stretch_spacer,
                 (bottom_sizer, 0, wx.EXPAND | wx.BOTTOM, 10),
             ]
@@ -1232,9 +1245,9 @@ class ImagePage(wx.Panel):
 
         self.image.SetImageFiducial(fiducial_index, position)
 
-        if self.image.AreImageFiducialsSet():
+        check = self.UpdateNextButton()
+        if self.image.AreImageFiducialsSet() and not check.needs_review:
             self.StopRegistration()
-        self.UpdateNextButton()
 
     def UpdateImageCoordinates(self, position):
         self.current_coord = position
@@ -1265,6 +1278,33 @@ class ImagePage(wx.Panel):
 
     def UpdateNextButton(self):
         self.next_button.Enable(self.image.AreImageFiducialsSet())
+        check = check_image_ears(self.image.GetImageFiducials())
+        red, amber = wx.Colour(165, 30, 30), wx.Colour(136, 83, 0)
+        text, color = {
+            EarCheck.PENDING: (_("Select both ears to check sides."), wx.BLACK),
+            EarCheck.CONSISTENT: (_("Ear order agrees with the MRI."), wx.BLACK),
+            EarCheck.REVERSED: (_("Possible ear swap.\nCheck the patient's left and right."), red),
+            EarCheck.PLACEMENT: (_("Check both ears and the nasion."), red),
+            EarCheck.AMBIGUOUS: (_("Uncertain ear direction.\nCheck sides manually."), amber),
+            EarCheck.NO_ORIENTATION: (_("No MRI orientation.\nCheck sides manually."), amber),
+        }[check]
+        self.ear_status.SetForegroundColour(color)
+        self.ear_status.SetLabel(text)
+        self.ear_status.SetToolTip(text)
+        self.ear_status.Refresh()
+        return check
+
+    def ConfirmEarSides(self):
+        if not self.UpdateNextButton().needs_review:
+            return True
+        question = _("Have you verified the patient's sides and want to keep these labels?")
+        message = f"{self.ear_status.GetLabel()}\n\n{question}"
+        style = wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING
+        if wx.MessageBox(message, _("Check image fiducials"), style, self) != wx.YES:
+            return False
+        if self.start_button.GetValue():
+            self.StopRegistration()
+        return True
 
     def OnReset(self, evt, ctrl):
         self.image.ResetImageFiducials()
@@ -1274,7 +1314,7 @@ class ImagePage(wx.Panel):
         Publisher.sendMessage("Move to head model page")
 
     def OnResetImageFiducials(self):
-        self.next_button.Disable()
+        self.UpdateNextButton()
         for ctrl in self.btns_set_fiducial:
             ctrl.SetValue(False)
         self.start_button.SetValue(False)
