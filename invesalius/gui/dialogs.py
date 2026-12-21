@@ -5165,7 +5165,9 @@ class ICPCorregistrationDialog(wx.Dialog):
             ReportICPPointError()
             return
         guided = self.overlay is not None and self.guided.GetValue()
-        if self.point_coord and np.any(np.linalg.norm(np.asarray(self.point_coord) - point, axis=1) < 3):
+        if self.point_coord and np.any(
+            np.linalg.norm(np.asarray(self.point_coord) - point, axis=1) < 3
+        ):
             title = self.coverage_text if guided else _("Freehand mode.")
             self.hint.SetLabel(title + "\n" + _("Move at least 3 mm."))
             return
