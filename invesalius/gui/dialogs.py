@@ -4785,6 +4785,7 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.hint.SetFont(self.GetFont().Bold())
         self.hint.SetToolTip(
             _(
+                "White circles suggest where to sample. Aim for one point per circle. "
                 "Cyan marks the suggested region before its first point. "
                 "Yellow means sampling has started. Green means the goal is met. "
                 "Gray is outside the sampling area."
@@ -4851,10 +4852,15 @@ class ICPCorregistrationDialog(wx.Dialog):
         to_ras = affine @ np.diag([1, -1, 1, 1]) if crown is None else None
         try:
             frame = sampling.HeadRegions(self.landmarks * [1, -1, 1], to_ras, crown=crown)
-            self.overlay = sampling.RegionOverlay(self.surface, frame)
+            overlay = sampling.RegionOverlay(self.surface, frame)
         except ValueError as error:
             self._set_hint(str(error))
             return
+        if self.overlay is not None:
+            for region, center, ring in self.overlay.targets:
+                self.ren.RemoveActor(ring)
+        self.overlay = overlay
+        self.overlay.build_targets(self._closest)
         if crown is not None:
             self.guidance_requested = True
         self.guided.SetValue(self.guidance_requested)
@@ -4886,6 +4892,8 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.vertex_button.Enable(not self.point_coord)
         mapper = self.obj_actor.GetMapper()
         if not self.guided.GetValue():
+            for region, center, ring in self.overlay.targets:
+                ring.VisibilityOff()
             mapper.SetInputData(self.surface)
             mapper.ScalarVisibilityOff()
             self._clear_regions(_("Freehand mode."))
@@ -4895,6 +4903,17 @@ class ICPCorregistrationDialog(wx.Dialog):
             labels = labels[keep]
         state = sampling.coverage(labels, self.overlay.available)
         self.overlay.update(mapper, state)
+        samples = [
+            self._closest(p)[0] for i, p in enumerate(self.point_coord) if keep is None or keep[i]
+        ]
+        for region, center, ring in self.overlay.targets:
+            if not self.ren.HasViewProp(ring):
+                self.ren.AddActor(ring)
+            covered = any(
+                label == region and np.linalg.norm(point - center) <= sampling.TARGET_RADIUS
+                for label, point in zip(labels, samples)
+            )
+            ring.SetVisibility(bool(not covered and state.counts[region] < state.goals[region]))
         for i, (swatch, count) in enumerate(self.rows):
             swatch.SetBackgroundColour(wx.Colour(*(int(v * 255) for v in state.color(i))))
             swatch.Refresh()
