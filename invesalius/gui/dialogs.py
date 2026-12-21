@@ -4779,7 +4779,8 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.hint.SetFont(self.GetFont().Bold())
         self.hint.SetToolTip(
             _(
-                "Cyan indicates the suggested region. Green means the goal is met. "
+                "Cyan marks the suggested region before its first point. "
+                "Yellow means sampling has started. Green means the goal is met. "
                 "Gray is outside the sampling area."
             )
         )
