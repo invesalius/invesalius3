@@ -26,6 +26,11 @@ def dialog(monkeypatch):
         "btn_apply_icp",
         "btn_check",
         "fit_summary",
+        "collect_points",
+        "coverage_bar",
+        "coverage_label",
+        "btn_reset",
+        "Layout",
         "btn_ok",
         "hint",
         "guided",
@@ -38,7 +43,8 @@ def dialog(monkeypatch):
     ):
         setattr(d, name, Mock())
     d.guided.GetValue.side_effect = lambda: d.guided.SetValue.call_args.args[0]
-    d.progress.GetValue.return_value = 0
+    d.hint_width = 232
+    d.summary_width = 600
     d.rows = [(Mock(), Mock()) for _ in range(7)]
     d.region_names = list("ABCDEFG")
     d.guidance_requested = True
@@ -78,7 +84,11 @@ def test_guidance_uses_prepared_mesh_and_resets_on_reselect(dialog):
     assert d.region_ids == [6, 1, 2]
     assert len(d.point_coord) == 3
     d.rows[6][1].SetLabel.assert_called_with("1 / 6")
+    d.coverage_bar.SetValue.assert_called_with(6)
+    d.collect_points.SetLabel.assert_called_with("Points collected: 3")
     d._update_regions(np.array([False, True, True]))
+    d.coverage_bar.SetValue.assert_called_with(4)
+    assert "Inlier coverage" in d.coverage_label.SetLabel.call_args.args[0]
     d.rows[6][1].SetLabel.assert_called_with("0 / 6")
     d._invalidate_fit()
     d.rows[6][1].SetLabel.assert_called_with("1 / 6")
@@ -86,6 +96,26 @@ def test_guidance_uses_prepared_mesh_and_resets_on_reselect(dialog):
     assert not d.point_coord and not d.region_ids
     d.filter.assert_called_once()
     d.rows[6][1].SetLabel.assert_called_with("0 / 6")
+    d.coverage_bar.SetValue.assert_called_with(0)
+    d.collect_points.SetLabel.assert_called_with("Points collected: 0")
+    d.btn_reset.Enable.assert_called_with(False)
+
+
+def test_tracking_warning_and_spacing_hint_preserve_coverage(dialog):
+    d = dialog
+    d._select_surface(0)
+    d.GetCurrentCoord.return_value = None
+    d.CreatePoint()
+    d.hint.SetLabel.assert_called_with("Probe or head not visible.")
+    assert not d.point_coord
+    d.GetCurrentCoord.return_value = np.array([0.0, 0.0, 80.0])
+    d.CreatePoint()
+    d.hint.SetLabel.assert_called_with("Next: A")
+    d.btn_reset.Enable.assert_called_with(True)
+    d.CreatePoint()
+    assert "Move at least 3 mm." in d.hint.SetLabel.call_args.args[0]
+    d.coverage_bar.SetValue.assert_called_with(2)
+    assert len(d.point_coord) == 1
 
 
 def test_freehand_and_crown_without_orientation(dialog, monkeypatch):
@@ -104,6 +134,9 @@ def test_freehand_and_crown_without_orientation(dialog, monkeypatch):
     d.guided.SetValue(False)
     d._toggle_guidance(None)
     assert not d.obj_actor.GetMapper().GetScalarVisibility()
+    d.coverage_bar.Disable.assert_called()
+    d.coverage_bar.SetValue.assert_called_with(0)
+    d.hint.SetLabel.assert_called_with("Freehand mode.")
     d.GetCurrentCoord.return_value = np.array([0.0, 0.0, -80.0])
     d.CreatePoint()
     assert len(d.point_coord) == 1 and not d.region_ids
@@ -128,6 +161,8 @@ def test_master_icp_and_check_point_do_not_add_samples(dialog):
     assert n == len(d.region_ids) and n > 20
     d.OnICP(None)
     assert d.m_icp is not None and d.final_error < d.prev_error
+    d.fit_summary.Show.assert_called_once()
+    d.progress.Show.assert_called_with(False)
     d.GetCurrentCoord.return_value = cloud[7, 5]
     d.OnCheckPoint(None)
     d.GetCurrentCoord.return_value = cloud[11, 12]
@@ -136,6 +171,7 @@ def test_master_icp_and_check_point_do_not_add_samples(dialog):
     assert "Mean over 2 checks" in dialogs.wx.MessageBox.call_args.args[0]
     assert len(d.region_ids) == len(d.point_coord) == n
     d.OnResetPoints(None)
+    d.fit_summary.Hide.assert_called()
     assert not d.check_distances
     assert not d.region_ids and d.m_icp is None
     assert d.obj_actor.GetMapper().GetScalarVisibility()
@@ -169,3 +205,38 @@ def test_excluded_point_is_orange_and_removed_on_reset(dialog):
     assert d.actors_transformed_points[-1].GetProperty().GetColor() == (1, 0.5, 0)
     d.OnResetPoints(None)
     assert not d.actors_transformed_points
+
+
+@pytest.mark.skipif(not dialogs.wx.App.IsDisplayAvailable(), reason="Needs a desktop display")
+def test_refine_native_layout(monkeypatch):
+    """Exercise native controls and sizers without needing an OpenGL context or tracker."""
+    import wx
+
+    import invesalius.project as prj
+
+    class Viewport(wx.Panel):
+        def GetRenderWindow(self):
+            return Mock()
+
+    app = wx.GetApp() or wx.App(False)
+    project = Mock()
+    project.surface_dict = {0: SimpleNamespace(name="Scalp " * 80)}
+    project.GetScalpSurface.return_value = None
+    monkeypatch.setattr(prj, "Project", lambda: project)
+    monkeypatch.setattr(dialogs, "wxVTKRenderWindowInteractor", Viewport)
+    monkeypatch.setattr(dialogs.ICPCorregistrationDialog, "_select_surface", Mock())
+    nav = Mock(all_fiducials=np.zeros((6, 3)))
+    with dialogs.ICPCorregistrationDialog(nav, Mock()) as window:
+        assert app is wx.GetApp()
+        assert window.mode_choice.GetSelection() == 2
+        assert window.combo_surface_name.GetSelection() == 0
+        assert window.GetMinSize().width < window.FromDIP(1200)
+        for size in (window.GetMinSize(), window.FromDIP(wx.Size(1024, 720))):
+            window.SetSize(size)
+            window.Layout()
+            mode = window.mode_choice
+            assert mode.GetSize().width >= mode.GetBestSize().width
+            assert mode.GetPosition().x == window.guided.GetParent().GetPosition().x
+            assert not window.interactor.GetRect().Intersects(window.guided.GetParent().GetRect())
+            assert window.GetClientRect().Contains(window.btn_ok.GetRect())
+            assert not window.btn_reset.GetRect().Intersects(window.collect_points.GetRect())
