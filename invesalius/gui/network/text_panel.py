@@ -372,7 +372,14 @@ class TextPanel(wx.Panel):
             return
 
         for study_id, series_id, series_data in series_list:
-            dest = self.__store_path / patient_id / study_id / series_id
+            if not (patient_ae and patient_id and study_id and series_id):
+                wx.MessageBox(
+                    _("Incomplete series information; cannot download."),
+                    _("Error"),
+                    wx.OK | wx.ICON_ERROR,
+                )
+                continue
+            dest = self.__store_path / patient_ae / patient_id / study_id / series_id
             self._download_series(series_data, dest, patient_ae)
 
     def _download_series(self, data, dest, patient_ae):
