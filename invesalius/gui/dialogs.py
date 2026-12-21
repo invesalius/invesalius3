@@ -99,6 +99,7 @@ import invesalius.navigation.scalp_sampling as sampling
 import invesalius.session as ses
 import invesalius.utils as utils
 from invesalius import inv_paths
+from invesalius.data.visualization.probe_visualizer import ProbeVisualizer
 from invesalius.gui.utils import calc_width_needed
 from invesalius.gui.widgets.clut_imagedata import EVT_CLUT_NODE_CHANGED, CLUTImageDataWidget
 from invesalius.gui.widgets.fiducial_buttons import OrderedFiducialButtons
@@ -4599,12 +4600,14 @@ class ICPCorregistrationDialog(wx.Dialog):
 
         self.tracker = tracker
         self.m_change = navigation.m_change
+        self.r_stylus = navigation.r_stylus
         self.landmarks = navigation.all_fiducials[:3, :3].copy()
         self.ref_mode_id = navigation.GetReferenceMode()
         self.obj_ref_id = 2
         self.obj_name = None
         self.obj_actor = None
         self._surface_locators = {}
+        self.probe_actor = ProbeVisualizer.create_actor()
         self.m_icp = None
         self.initial_focus = None
         self.prev_error = None
@@ -4749,6 +4752,9 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.CentreOnParent()
         self.Layout()
         self._select_surface(self.combo_surface_name.GetSelection())
+        self.probe_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self._update_probe, self.probe_timer)
+        self.probe_timer.Start(50)
 
     def _sampling_panel(self):
         self.region_ids = []
@@ -4921,6 +4927,8 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.obj_actor = obj_actor
 
         self.ren.AddActor(obj_actor)
+        self.probe_actor.VisibilityOff()
+        self.ren.AddActor(self.probe_actor)
         self.ren.ResetCamera()
         self.interactor.Render()
 
@@ -4932,7 +4940,7 @@ class ICPCorregistrationDialog(wx.Dialog):
         self._invalidate_fit()
         self.btn_apply_icp.Disable()
 
-    def GetCurrentCoord(self):
+    def _probe_pose(self):
         coord_raw, visible = self.tracker.TrackerCoordinates.GetCoordinates()
         required = 2 if self.ref_mode_id else 1
         if (
@@ -4944,10 +4952,27 @@ class ICPCorregistrationDialog(wx.Dialog):
             or not np.isfinite(coord_raw[:required]).all()
         ):
             return None
-        coord, _ = dcr.corregistrate_probe(self.m_change, None, coord_raw, self.ref_mode_id)
-        if not np.isfinite(coord[:3]).all():
+        _, pose = dcr.corregistrate_probe(self.m_change, self.r_stylus, coord_raw, self.ref_mode_id)
+        return pose if np.isfinite(pose).all() else None
+
+    def GetCurrentCoord(self):
+        pose = self._probe_pose()
+        if pose is None:
             return None
-        return np.array([coord[0], -coord[1], coord[2]])
+        return pose[:3, 3] * [1, -1, 1]
+
+    def _update_probe(self, evt):
+        if not self.IsShownOnScreen() or self.locator is None:
+            return
+        pose = self._probe_pose()
+        if pose is None:
+            if self.probe_actor.GetVisibility():
+                self.probe_actor.VisibilityOff()
+                self.interactor.Render()
+            return
+        self.probe_actor.SetUserMatrix(ProbeVisualizer.pose_matrix(pose))
+        self.probe_actor.VisibilityOn()
+        self.SetCameraVolume(self.probe_actor.GetUserMatrix().MultiplyPoint((0, 0, 0, 1))[:3])
 
     def AddMarker(self, size: int, colour: tuple[int, int, int], coord: np.ndarray) -> None:
         """
@@ -5028,12 +5053,14 @@ class ICPCorregistrationDialog(wx.Dialog):
 
         v1n = np.sqrt(inner1d(v1, v1))
         if not v1n:
-            v1n = 1.0
+            self.interactor.Render()
+            return
         cam_pos = (v1 / v1n) * v0n + cam_focus
 
         cam.SetFocalPoint(cam_focus)
         cam.SetPosition(cam_pos)
 
+        self.ren.ResetCameraClippingRange()
         self.interactor.Render()
 
     def CheckTransformedPointsDistribution(
