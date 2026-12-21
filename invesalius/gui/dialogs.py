@@ -99,13 +99,13 @@ import invesalius.navigation.scalp_sampling as sampling
 import invesalius.session as ses
 import invesalius.utils as utils
 from invesalius import inv_paths
+from invesalius.data.actor_factory import ActorFactory
 from invesalius.data.visualization.probe_visualizer import ProbeVisualizer
 from invesalius.gui.utils import calc_width_needed
 from invesalius.gui.widgets.clut_imagedata import EVT_CLUT_NODE_CHANGED, CLUTImageDataWidget
 from invesalius.gui.widgets.fiducial_buttons import OrderedFiducialButtons
 from invesalius.gui.widgets.inv_spinctrl import InvFloatSpinCtrl, InvSpinCtrl
 from invesalius.i18n import tr as _
-from invesalius.math_utils import inner1d
 from invesalius.navigation.fiducial_sides import EarCheck, ear_order, scanner_affine
 from invesalius.pubsub import pub as Publisher
 
@@ -4946,8 +4946,17 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.obj_actor = obj_actor
 
         self.ren.AddActor(obj_actor)
+        prop = self.probe_actor.GetProperty()
+        prop.SetColor(0.95, 0.12, 0.85)
+        prop.SetAmbient(0.5)
+        prop.SetDiffuse(0.5)
+        prop.SetSpecular(0.1)
         self.probe_actor.VisibilityOff()
         self.ren.AddActor(self.probe_actor)
+        self.probe_tip = ActorFactory().CreateBall((0, 0, 0), colour=(1, 1, 1), size=2)
+        self.probe_tip.GetProperty().LightingOff()
+        self.probe_tip.VisibilityOff()
+        self.ren.AddActor(self.probe_tip)
         self.ren.ResetCamera()
         self.interactor.Render()
 
@@ -4987,11 +4996,20 @@ class ICPCorregistrationDialog(wx.Dialog):
         if pose is None:
             if self.probe_actor.GetVisibility():
                 self.probe_actor.VisibilityOff()
+                self.probe_tip.VisibilityOff()
                 self.interactor.Render()
             return
-        self.probe_actor.SetUserMatrix(ProbeVisualizer.pose_matrix(pose))
-        self.probe_actor.VisibilityOn()
-        self.SetCameraVolume(self.probe_actor.GetUserMatrix().MultiplyPoint((0, 0, 0, 1))[:3])
+        if self.m_icp is not None:
+            # Only the preview follows the fit. Check point and acquisition need the raw tip.
+            pose = dcr.apply_icp(pose, (True, self.m_icp))
+            # Keep the stylus rigid even for similarity and affine fits.
+            u, _, vt = np.linalg.svd(self.m_icp[:3, :3])
+            pose[:3, :3] = u @ vt @ pose[:3, :3]
+        matrix = ProbeVisualizer.pose_matrix(pose)
+        for actor in (self.probe_actor, self.probe_tip):
+            actor.SetUserMatrix(matrix)
+            actor.VisibilityOn()
+        self.SetCameraVolume(matrix.MultiplyPoint((0, 0, 0, 1))[:3])
 
     def AddMarker(self, size: int, colour: tuple[int, int, int], coord: np.ndarray) -> None:
         """
@@ -5052,32 +5070,29 @@ class ICPCorregistrationDialog(wx.Dialog):
         return m
 
     def SetCameraVolume(self, position: Sequence[float]) -> None:
-        """
-        Positioning of the camera based on the acquired point
-        :param position: x, y, z of the last acquired point
-        :return:
-        """
+        """Keep the tip in focus while showing the shaft from an oblique angle."""
         cam_focus = np.asarray(position)
         cam = self.ren.GetActiveCamera()
 
         if self.initial_focus is None:
             self.initial_focus = np.array(cam.GetFocalPoint())
 
-        cam_pos0 = np.array(cam.GetPosition())
-        cam_focus0 = np.array(cam.GetFocalPoint())
-        v0 = cam_pos0 - cam_focus0
-        v0n = np.sqrt(inner1d(v0, v0))
-
-        v1 = cam_focus - self.initial_focus
-
-        v1n = np.sqrt(inner1d(v1, v1))
-        if not v1n:
+        radial = cam_focus - self.initial_focus
+        distance = np.linalg.norm(radial)
+        if distance < 1e-6:
             self.interactor.Render()
             return
-        cam_pos = (v1 / v1n) * v0n + cam_focus
-
+        radial /= distance
+        side = np.cross(cam.GetViewUp(), radial)
+        if np.linalg.norm(side) < 1e-6:
+            side = np.cross(np.eye(3)[np.argmin(abs(radial))], radial)
+        side /= np.linalg.norm(side)
+        angle = np.radians(30)
+        direction = np.cos(angle) * radial + np.sin(angle) * side
+        cam_pos = cam_focus + cam.GetDistance() * direction
         cam.SetFocalPoint(cam_focus)
         cam.SetPosition(cam_pos)
+        cam.SetViewUp(np.cross(radial, side))
 
         self.ren.ResetCameraClippingRange()
         self.interactor.Render()

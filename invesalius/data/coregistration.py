@@ -170,12 +170,12 @@ def image_to_tracker(m_change, coord_raw, target, icp, obj_data):
     return m_target_in_tracker
 
 
-def corregistrate_probe(m_change, r_stylus, coord_raw, ref_mode_id, icp=[None, None]):
-    if r_stylus is None:
-        # utils.debug("STYLUS ORIENTATION NOT DEFINED!")
-        r_stylus = np.eye(3)
-        r_stylus[0] = -r_stylus[0]  # Flip over vtk x-axis
+# The saved stylus calibration uses the tracker's X axis and the mesh's Y axis.
+STYLUS_AXES = tr.euler_matrix(0, 0, -np.pi / 2, axes="rxyz")[:3, :3]
+STYLUS_UP_VTK = np.diag([-1, 1, 1]) @ tr.euler_matrix(np.pi / 2, 0, 0, axes="rxyz")[:3, :3]
 
+
+def corregistrate_probe(m_change, r_stylus, coord_raw, ref_mode_id, icp=[None, None]):
     m_probe = compute_marker_transformation(coord_raw, 0)
 
     # transform probe to reference system if dynamic ref_mode
@@ -184,19 +184,23 @@ def corregistrate_probe(m_change, r_stylus, coord_raw, ref_mode_id, icp=[None, N
     else:
         m_probe_ref = m_probe
 
-    # invert y coordinate
+    # Tracker fiducials use inverted Z.
     m_probe_ref[2, -1] = -m_probe_ref[2, -1]
 
     # translate m_probe_ref from tracker to image space
     m_img = m_change @ m_probe_ref
     m_img = apply_icp(m_img, icp)
 
-    # Rotate from trk system where stylus points in x-axis to vtk-system where stylus points in y-axis
-    R = tr.euler_matrix(*np.radians([0, 0, -90]), axes="rxyz")[:3, :3]
-
-    # rotate m_probe_ref from tracker to image space
-    r_img = r_stylus @ R @ m_probe_ref[:3, :3] @ np.linalg.inv(R)
-    m_img[:3, :3] = r_img[:3, :3]
+    current = m_probe_ref[:3, :3]
+    if r_stylus is None:
+        m_img[:3, :3] = np.diag([-1, 1, 1]) @ STYLUS_AXES @ current @ STYLUS_AXES.T
+    else:
+        # Recover the recorded pose without changing the saved calibration format.
+        recorded = STYLUS_AXES.T @ r_stylus.T @ STYLUS_UP_VTK @ STYLUS_AXES
+        # Express motion since calibration in the same VTK frame as the tracked tip.
+        to_vtk = np.diag([1, -1, 1]) @ m_change[:3, :3] @ np.diag([1, 1, -1])
+        motion = to_vtk @ current @ recorded.T @ to_vtk.T
+        m_img[:3, :3] = motion @ STYLUS_UP_VTK
 
     # compute rotation angles
     angles = np.degrees(tr.euler_from_matrix(m_img, axes="sxyz"))
