@@ -19,6 +19,7 @@ class TextPanel(wx.Panel):
 
         self.__idserie_treeitem = {}
         self.__idpatient_treeitem = {}
+        self.__idae_treeitem = {}
         self.__idstudy_treeitem = {}
         self.__selected_nodes = None
         self.__server_ip = None
@@ -131,6 +132,7 @@ class TextPanel(wx.Panel):
 
         self.__tree.DeleteChildren(self.__root)
 
+        self.__idae_treeitem.clear()
         self.__idpatient_treeitem.clear()
         self.__idstudy_treeitem.clear()
         self.__idserie_treeitem.clear()
@@ -139,6 +141,22 @@ class TextPanel(wx.Panel):
 
         for ae_title in patients.keys():
             patients_ae = patients[ae_title]
+
+            ae = (
+                self.__idae_treeitem[ae_title]
+                if ae_title in self.__idae_treeitem
+                else self.__tree.AppendItem(self.__root, str(ae_title))
+            )
+
+            self.__tree.SetItemPyData(
+                ae,
+                {
+                    "ae_title": ae_title,
+                },
+            )
+
+            self.__idae_treeitem[ae_title] = ae
+
             for patient in patients_ae.keys():
                 first_study = list(patients_ae[patient].keys())[0]
                 first_serie = list(patients_ae[patient][first_study].keys())[0]
@@ -164,10 +182,12 @@ class TextPanel(wx.Panel):
                             n_amount_images + patients_ae[patient][study][serie]["n_images"]
                         )
 
+                patient_key = (ae_title, patient)
+
                 parent = (
-                    self.__idpatient_treeitem[patient]
-                    if patient in self.__idpatient_treeitem
-                    else self.__tree.AppendItem(self.__root, str(title))
+                    self.__idpatient_treeitem[patient_key]
+                    if patient_key in self.__idpatient_treeitem
+                    else self.__tree.AppendItem(ae, str(title))
                 )
 
                 self.__tree.SetItemPyData(
@@ -192,7 +212,7 @@ class TextPanel(wx.Panel):
                 self.__tree.SetItemText(parent, acession_number, 10)
                 self.__tree.SetItemText(parent, str(physician), 11)
 
-                self.__idpatient_treeitem[patient] = parent
+                self.__idpatient_treeitem[patient_key] = parent
 
                 for study in patients_ae[patient].keys():
                     study_images = sum(
@@ -200,8 +220,12 @@ class TextPanel(wx.Panel):
                         for serie in patients_ae[patient][study]
                     )
 
-                    study_node = self.__tree.AppendItem(parent, f"Study: {study[:8]}...")
-                    study_key = (patient, study)
+                    study_key = (ae_title, patient, study)
+                    study_node = (
+                        self.__idstudy_treeitem[study_key]
+                        if study_key in self.__idstudy_treeitem
+                        else self.__tree.AppendItem(parent, f"Study: {study[:8]}...")
+                    )
 
                     self.__tree.SetItemPyData(
                         study_node,
@@ -210,6 +234,7 @@ class TextPanel(wx.Panel):
                             "study": study,
                             "patient": patient,
                             "n_images": study_images,
+                            "ae_title": ae_title,
                         },
                     )
 
@@ -222,7 +247,7 @@ class TextPanel(wx.Panel):
                         time = patients_ae[patient][study][series]["acquisition_time"]
                         modality = patients_ae[patient][study][series]["modality"]
 
-                        child_key = (patient, study, series)
+                        child_key = (ae_title, patient, study, series)
                         child = (
                             self.__idserie_treeitem.get(child_key)
                             if child_key in self.__idserie_treeitem
@@ -237,6 +262,7 @@ class TextPanel(wx.Panel):
                                 "study": study,
                                 "series": series,
                                 "n_images": n_images,
+                                "ae_title": ae_title,
                             },
                         )
                         self.__tree.SetItemText(child, serie_description, 0)
@@ -288,7 +314,15 @@ class TextPanel(wx.Panel):
 
         self._load_values()
 
-        data = self.__tree.GetItemPyData(item)
+        data = self.__tree.GetItemPyData(item) or {}
+
+        if "type" not in data:
+            wx.MessageBox(
+                _("Please select a patient, study, or series to download."),
+                _("Info"),
+                wx.OK | wx.ICON_INFORMATION,
+            )
+            return
 
         patient_id = data.get("patient")
         patient_ae = data.get("ae_title")
