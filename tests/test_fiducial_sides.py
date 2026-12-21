@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from invesalius.data.fiducial_sides import EarCheck, check_image_ears, ear_order
+from invesalius.navigation.fiducial_sides import EarCheck, check_image_ears, ear_order
 
 # The entire head lies on one side of the scanner origin in this example.
 RAS = np.array([[40.0, -47.0, 12.0], [200.0, -47.0, 12.0], [120.0, 50.0, 13.0]])

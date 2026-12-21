@@ -59,13 +59,13 @@ import invesalius.gui.widgets.gradient as grad
 import invesalius.project as prj
 import invesalius.session as ses
 from invesalius import inv_paths, utils
-from invesalius.data.fiducial_sides import EarCheck, check_image_ears
 from invesalius.data.markers.marker import Marker, MarkerType
 from invesalius.data.markers.surface_geometry import SurfaceGeometry
 from invesalius.data.visualization.surface_painting_visualizer import SurfacePainting
 from invesalius.gui import deep_learning_seg_dialog
 from invesalius.gui.widgets.fiducial_buttons import OrderedFiducialButtons
 from invesalius.i18n import tr as _
+from invesalius.navigation.fiducial_sides import EarCheck, check_image_ears
 from invesalius.navigation.navigation import NavigationHub
 from invesalius.navigation.robot import RobotObjective
 from invesalius.pubsub import pub as Publisher

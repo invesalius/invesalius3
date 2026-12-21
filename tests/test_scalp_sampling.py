@@ -7,7 +7,7 @@ from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 from vtkmodules.vtkFiltersSources import vtkSphereSource
 from vtkmodules.vtkRenderingCore import vtkPolyDataMapper
 
-from invesalius.data import scalp_sampling as ss
+from invesalius.navigation import scalp_sampling as ss
 
 FIDS = np.array([[-80, 0, 0], [80, 0, 0], [0, 90, 0]], float)
 REGIONS = np.array(

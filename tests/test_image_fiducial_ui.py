@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 import wx
 
-from invesalius.data.fiducial_sides import EarCheck
 from invesalius.gui import task_navigator as task
+from invesalius.navigation.fiducial_sides import EarCheck
 
 
 @pytest.fixture

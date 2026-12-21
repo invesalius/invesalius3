@@ -93,20 +93,20 @@ import invesalius.data.coordinates as dco
 import invesalius.data.coregistration as dcr
 import invesalius.data.imagedata_utils as img_utils
 import invesalius.data.polydata_utils as pu
-import invesalius.data.scalp_sampling as sampling
 import invesalius.data.transformations as tr
 import invesalius.data.vtk_utils as vtku
 import invesalius.gui.widgets.gradient as grad
+import invesalius.navigation.scalp_sampling as sampling
 import invesalius.session as ses
 import invesalius.utils as utils
 from invesalius import inv_paths
-from invesalius.data.fiducial_sides import EarCheck, ear_order, scanner_affine
 from invesalius.gui.utils import calc_width_needed
 from invesalius.gui.widgets.clut_imagedata import EVT_CLUT_NODE_CHANGED, CLUTImageDataWidget
 from invesalius.gui.widgets.fiducial_buttons import OrderedFiducialButtons
 from invesalius.gui.widgets.inv_spinctrl import InvFloatSpinCtrl, InvSpinCtrl
 from invesalius.i18n import tr as _
 from invesalius.math_utils import inner1d
+from invesalius.navigation.fiducial_sides import EarCheck, ear_order, scanner_affine
 from invesalius.pubsub import pub as Publisher
 
 if TYPE_CHECKING:
