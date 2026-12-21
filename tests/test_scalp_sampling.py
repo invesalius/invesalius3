@@ -68,6 +68,17 @@ def test_targets_exclusions_and_oversampling():
     assert ss.coverage([], np.zeros(7, bool)).progress == 0
 
 
+def test_last_region_changes_color_after_first_point():
+    enabled = np.ones_like(ss.GOALS, dtype=bool)
+    labels = np.repeat(np.arange(ss.OTHER - 1), ss.GOALS[:-1]).tolist()
+    last = ss.OTHER - 1
+    assert ss.coverage(labels, enabled).color(last) == ss.NEXT
+    partial = ss.coverage(labels + [last], enabled)
+    assert partial.next_region == last
+    assert partial.color(last) == ss.PALETTE[1]
+    assert ss.coverage(labels + [last] * ss.GOALS[last], enabled).color(last) == ss.PALETTE[2]
+
+
 def test_vtk_overlay_preserves_project_scalars():
     source = vtkSphereSource()
     source.SetRadius(80)

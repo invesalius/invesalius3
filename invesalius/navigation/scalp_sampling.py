@@ -66,10 +66,8 @@ class Coverage:
     def color(self, i):
         if i == OTHER or not self.goals[i]:
             return NEUTRAL
-        if i == self.next_region:
-            return NEXT
         if not self.counts[i]:
-            return PALETTE[0]
+            return NEXT if i == self.next_region else PALETTE[0]
         return PALETTE[2 if self.counts[i] >= self.goals[i] else 1]
 
 
