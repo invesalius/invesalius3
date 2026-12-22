@@ -2153,7 +2153,15 @@ class Slice(metaclass=utils.Singleton):
         # returns stale data when the user scrolls those views.
         # (fix for issue #1402, same approach as the #1387 reorientation fix)
         for mask in proj.mask_dict.values():
-            mask.matrix[:] = 0
+            if mask.was_edited:
+                if axis == 0:
+                    mask.matrix[1:] = mask.matrix[:0:-1]
+                elif axis == 1:
+                    mask.matrix[:, 1:] = mask.matrix[:, :0:-1]
+                elif axis == 2:
+                    mask.matrix[:, :, 1:] = mask.matrix[:, :, :0:-1]
+            else:
+                mask.matrix[:] = 0
             mask.matrix.flush()
             if hasattr(mask, "temp_fd"):
                 try:
