@@ -2146,12 +2146,11 @@ class Slice(metaclass=utils.Singleton):
                 if hasattr(mat, "flush"):
                     mat.flush()
 
-        # Invalidate every mask so all slices are re-evaluated against the
-        # flipped image on next access.  Without this, do_threshold_to_all_slices
-        # (called by CreateSurfaceFromIndex) pre-marks coronal/sagittal sentinel
-        # flags as evaluated without actually computing them, so get_mask_slice
-        # returns stale data when the user scrolls those views.
-        # (fix for issue #1402, same approach as the #1387 reorientation fix)
+        # Masks edited by hand are flipped together with the image, because the
+        # edits cannot be recalculated from the threshold.  Index 0 of each axis
+        # holds the "slice already evaluated" flags, so it stays in place.
+        # The other masks are reset, so their slices are re-evaluated against
+        # the flipped image on next access (issue #1402).
         for mask in proj.mask_dict.values():
             if mask.was_edited:
                 if axis == 0:
@@ -2257,21 +2256,28 @@ class Slice(metaclass=utils.Singleton):
             proj.original_orientation, proj.original_orientation
         )
 
-        # Invalidate every mask so all slices are re-evaluated against the
-        # swapped image on next access.  After a swap the image shape changes
-        # so the mask matrix must be recreated with the new shape.
+        # Masks edited by hand are swapped together with the image, because the
+        # edits cannot be recalculated from the threshold.  The other masks are
+        # reset, so their slices are re-evaluated on next access.  A swap can
+        # change the image shape, in which case the mask matrix is recreated, so
+        # the swapped copy has to be made before that.
         for mask in proj.mask_dict.values():
             new_mask_shape = (new_shape[0] + 1, new_shape[1] + 1, new_shape[2] + 1)
+            if mask.was_edited:
+                swapped_mask = np.array(mask.matrix.swapaxes(axis0, axis1))
             if mask.matrix.shape != new_mask_shape:
                 mask._recreate_mask_matrix(new_mask_shape)
             else:
                 mask.matrix[:] = 0
                 mask.matrix.flush()
-                if hasattr(mask, "temp_fd"):
-                    try:
-                        _os.fsync(mask.temp_fd)
-                    except OSError:
-                        pass
+            if mask.was_edited:
+                mask.matrix[:] = swapped_mask
+                mask.matrix.flush()
+            if hasattr(mask, "temp_fd"):
+                try:
+                    _os.fsync(mask.temp_fd)
+                except OSError:
+                    pass
             mask.clear_history()
 
         for buffer_ in self.buffer_slices.values():
