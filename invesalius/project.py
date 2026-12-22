@@ -759,10 +759,7 @@ class Project(metaclass=Singleton):
         import invesalius.data.slice_ as slc
 
         s = slc.Slice()
-        img_nifti = nib.Nifti1Image(np.swapaxes(np.fliplr(s.matrix), 0, 2), None)
-        img_nifti.header.set_zooms(s.spacing)
-        img_nifti.header.set_dim_info(slice=0)
-        nib.save(img_nifti, filename)
+        write_image_nifti(filename, s.matrix, s.spacing)
         if save_masks:
             for index in self.mask_dict:
                 mask = self.mask_dict[index]
@@ -783,6 +780,15 @@ class Project(metaclass=Singleton):
                     ext = ".nii"
                     basename = filename
                 nib.save(mask_nifti, f"{basename}_mask_{mask.index}_{mask.name}{ext}")
+
+
+def write_image_nifti(filename, matrix, spacing):
+    import nibabel as nib
+
+    image = nib.Nifti1Image(np.swapaxes(np.fliplr(matrix), 0, 2), None)
+    image.header.set_zooms(spacing)
+    image.header.set_dim_info(slice=0)
+    nib.save(image, filename)
 
 
 def Compress(
