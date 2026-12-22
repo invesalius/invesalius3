@@ -895,7 +895,8 @@ class Controller:
 
             if group:
                 matrix, matrix_filename = self.OpenOtherFiles(group)
-                self.CreateOtherProject(str(name[0]), matrix, matrix_filename)
+                modality = oth.guess_modality(directory, matrix)
+                self.CreateOtherProject(str(name[0]), matrix, matrix_filename, modality)
             # OPTION 4: Nothing...
 
         self.LoadProject()
@@ -1090,13 +1091,13 @@ class Controller:
         session = ses.Session()
         session.CreateProject(filename)
 
-    def CreateOtherProject(self, name, matrix, matrix_filename):
+    def CreateOtherProject(self, name, matrix, matrix_filename, modality="MRI"):
         name_to_const = {"AXIAL": const.AXIAL, "CORONAL": const.CORONAL, "SAGITTAL": const.SAGITAL}
 
         proj = prj.Project()
         proj.name = name
-        proj.modality = "MRI"
-        proj.SetAcquisitionModality("MRI")
+        proj.modality = modality
+        proj.SetAcquisitionModality(modality)
         proj.matrix_shape = matrix.shape
         proj.matrix_dtype = matrix.dtype.name
         proj.matrix_filename = matrix_filename
@@ -1318,7 +1319,8 @@ class Controller:
             group = oth.ReadOthers(filepath)
             if group:
                 matrix, matrix_filename = self.OpenOtherFiles(group)
-                self.CreateOtherProject(name, matrix, matrix_filename)
+                modality = oth.guess_modality(filepath, matrix)
+                self.CreateOtherProject(name, matrix, matrix_filename, modality)
                 self.LoadProject()
 
                 Publisher.sendMessage("Enable state project", state=True)
