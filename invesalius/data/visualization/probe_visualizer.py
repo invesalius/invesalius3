@@ -12,11 +12,12 @@ class ProbeVisualizer:
     A class for visualizing probe in the volume viewer.
     """
 
+    probe_path = os.path.join(inv_paths.OBJ_DIR, "stylus.stl")
+
     def __init__(self, renderer):
         self.renderers = [renderer]
 
         self.probe_actor = None
-        self.probe_path = os.path.join(inv_paths.OBJ_DIR, "stylus.stl")
         self.show_probe = False
         self.is_navigating = False
 
@@ -58,6 +59,12 @@ class ProbeVisualizer:
 
     def AddProbeActor(self, probe_path):
         self.RemoveProbeActor()
+        self.probe_actor = self.create_actor(probe_path)
+        for renderer in self.renderers:
+            renderer.AddActor(self.probe_actor)
+
+    @staticmethod
+    def create_actor(probe_path=probe_path):
         vtk_colors = vtk.vtkNamedColors()
         obj_polydata = vtku.CreateObjectPolyData(probe_path)
 
@@ -82,9 +89,7 @@ class ProbeVisualizer:
         probe_actor.GetProperty().SetOpacity(1.0)
         probe_actor.SetVisibility(0)
 
-        self.probe_actor = probe_actor
-        for renderer in self.renderers:
-            renderer.AddActor(self.probe_actor)
+        return probe_actor
 
     def RemoveProbeActor(self):
         if self.probe_actor is not None:
@@ -96,12 +101,14 @@ class ProbeVisualizer:
         if not (probe_visible and head_visible):
             return
 
+        self.probe_actor.SetUserMatrix(self.pose_matrix(m_img))
+
+    @staticmethod
+    def pose_matrix(m_img):
         m_img_flip = m_img.copy()
         m_img_flip[1, -1] = -m_img_flip[1, -1]
 
-        m_img_vtk = vtku.numpy_to_vtkMatrix4x4(m_img_flip)
-
-        self.probe_actor.SetUserMatrix(m_img_vtk)
+        return vtku.numpy_to_vtkMatrix4x4(m_img_flip)
 
 
 """

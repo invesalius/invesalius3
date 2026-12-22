@@ -330,8 +330,8 @@ class CoregistrationPanel(wx.Panel):
         book.AddPage(HeadPage(book, nav_hub), _("Head"))
         book.AddPage(ImagePage(book, nav_hub), _("Image"))
         book.AddPage(TrackerPage(book, nav_hub), _("Patient"))
-        book.AddPage(RefinePage(book, nav_hub), _("Refine"))
         book.AddPage(StylusPage(book, nav_hub), _("Stylus"))
+        book.AddPage(RefinePage(book, nav_hub), _("Refine"))
         book.AddPage(StimulatorPage(book, nav_hub), _("TMS Coil"))
 
         session = ses.Session()
@@ -1610,7 +1610,7 @@ class TrackerPage(wx.Panel):
             self.fiducial_buttons.FocusNext()
 
     def OnNext(self, evt):
-        Publisher.sendMessage("Move to refine page")
+        Publisher.sendMessage("Move to stylus page")
 
     def OnBack(self, evt):
         Publisher.sendMessage("Move to image page")
@@ -1777,10 +1777,10 @@ class RefinePage(wx.Panel):
                 self.numctrls_fiducial[m + 3][n].SetValue(value)
 
     def OnBack(self, evt):
-        Publisher.sendMessage("Move to tracker page")
+        Publisher.sendMessage("Move to stylus page")
 
     def OnNext(self, evt):
-        Publisher.sendMessage("Move to stylus page")
+        Publisher.sendMessage("Move to stimulator page")
 
     def OnRefine(self, evt):
         if not prj.Project().surface_dict:
@@ -1889,10 +1889,10 @@ class StylusPage(wx.Panel):
             wx.MessageBox(_("Probe or head not visible to tracker!"), _("InVesalius 3"))
 
     def OnBack(self, evt):
-        Publisher.sendMessage("Move to refine page")
+        Publisher.sendMessage("Move to tracker page")
 
     def OnNext(self, evt):
-        Publisher.sendMessage("Move to stimulator page")
+        Publisher.sendMessage("Move to refine page")
 
 
 class StimulatorPage(wx.Panel):
@@ -1998,7 +1998,7 @@ class StimulatorPage(wx.Panel):
         Publisher.sendMessage("Open preferences menu", page=3)
 
     def OnBack(self, evt):
-        Publisher.sendMessage("Move to stylus page")
+        Publisher.sendMessage("Move to refine page")
 
     def OnNext(self, evt):
         Publisher.sendMessage("Open navigation menu")

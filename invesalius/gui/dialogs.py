@@ -99,12 +99,13 @@ import invesalius.navigation.scalp_sampling as sampling
 import invesalius.session as ses
 import invesalius.utils as utils
 from invesalius import inv_paths
+from invesalius.data.actor_factory import ActorFactory
+from invesalius.data.visualization.probe_visualizer import ProbeVisualizer
 from invesalius.gui.utils import calc_width_needed
 from invesalius.gui.widgets.clut_imagedata import EVT_CLUT_NODE_CHANGED, CLUTImageDataWidget
 from invesalius.gui.widgets.fiducial_buttons import OrderedFiducialButtons
 from invesalius.gui.widgets.inv_spinctrl import InvFloatSpinCtrl, InvSpinCtrl
 from invesalius.i18n import tr as _
-from invesalius.math_utils import inner1d
 from invesalius.navigation.fiducial_sides import EarCheck, ear_order, scanner_affine
 from invesalius.pubsub import pub as Publisher
 
@@ -4599,12 +4600,14 @@ class ICPCorregistrationDialog(wx.Dialog):
 
         self.tracker = tracker
         self.m_change = navigation.m_change
+        self.r_stylus = navigation.r_stylus
         self.landmarks = navigation.all_fiducials[:3, :3].copy()
         self.ref_mode_id = navigation.GetReferenceMode()
         self.obj_ref_id = 2
         self.obj_name = None
         self.obj_actor = None
         self._surface_locators = {}
+        self.probe_actor = ProbeVisualizer.create_actor()
         self.m_icp = None
         self.initial_focus = None
         self.prev_error = None
@@ -4749,6 +4752,9 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.CentreOnParent()
         self.Layout()
         self._select_surface(self.combo_surface_name.GetSelection())
+        self.probe_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self._update_probe, self.probe_timer)
+        self.probe_timer.Start(50)
 
     def _sampling_panel(self):
         self.region_ids = []
@@ -4779,6 +4785,7 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.hint.SetFont(self.GetFont().Bold())
         self.hint.SetToolTip(
             _(
+                "White circles suggest where to sample. Aim for one point per circle. "
                 "Cyan marks the suggested region before its first point. "
                 "Yellow means sampling has started. Green means the goal is met. "
                 "Gray is outside the sampling area."
@@ -4845,10 +4852,15 @@ class ICPCorregistrationDialog(wx.Dialog):
         to_ras = affine @ np.diag([1, -1, 1, 1]) if crown is None else None
         try:
             frame = sampling.HeadRegions(self.landmarks * [1, -1, 1], to_ras, crown=crown)
-            self.overlay = sampling.RegionOverlay(self.surface, frame)
+            overlay = sampling.RegionOverlay(self.surface, frame)
         except ValueError as error:
             self._set_hint(str(error))
             return
+        if self.overlay is not None:
+            for region, center, ring in self.overlay.targets:
+                self.ren.RemoveActor(ring)
+        self.overlay = overlay
+        self.overlay.build_targets(self._closest)
         if crown is not None:
             self.guidance_requested = True
         self.guided.SetValue(self.guidance_requested)
@@ -4880,6 +4892,8 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.vertex_button.Enable(not self.point_coord)
         mapper = self.obj_actor.GetMapper()
         if not self.guided.GetValue():
+            for region, center, ring in self.overlay.targets:
+                ring.VisibilityOff()
             mapper.SetInputData(self.surface)
             mapper.ScalarVisibilityOff()
             self._clear_regions(_("Freehand mode."))
@@ -4889,6 +4903,17 @@ class ICPCorregistrationDialog(wx.Dialog):
             labels = labels[keep]
         state = sampling.coverage(labels, self.overlay.available)
         self.overlay.update(mapper, state)
+        samples = [
+            self._closest(p)[0] for i, p in enumerate(self.point_coord) if keep is None or keep[i]
+        ]
+        for region, center, ring in self.overlay.targets:
+            if not self.ren.HasViewProp(ring):
+                self.ren.AddActor(ring)
+            covered = any(
+                label == region and np.linalg.norm(point - center) <= sampling.TARGET_RADIUS
+                for label, point in zip(labels, samples)
+            )
+            ring.SetVisibility(bool(not covered and state.counts[region] < state.goals[region]))
         for i, (swatch, count) in enumerate(self.rows):
             swatch.SetBackgroundColour(wx.Colour(*(int(v * 255) for v in state.color(i))))
             swatch.Refresh()
@@ -4921,6 +4946,17 @@ class ICPCorregistrationDialog(wx.Dialog):
         self.obj_actor = obj_actor
 
         self.ren.AddActor(obj_actor)
+        prop = self.probe_actor.GetProperty()
+        prop.SetColor(0.95, 0.12, 0.85)
+        prop.SetAmbient(0.5)
+        prop.SetDiffuse(0.5)
+        prop.SetSpecular(0.1)
+        self.probe_actor.VisibilityOff()
+        self.ren.AddActor(self.probe_actor)
+        self.probe_tip = ActorFactory().CreateBall((0, 0, 0), colour=(1, 1, 1), size=2)
+        self.probe_tip.GetProperty().LightingOff()
+        self.probe_tip.VisibilityOff()
+        self.ren.AddActor(self.probe_tip)
         self.ren.ResetCamera()
         self.interactor.Render()
 
@@ -4932,7 +4968,7 @@ class ICPCorregistrationDialog(wx.Dialog):
         self._invalidate_fit()
         self.btn_apply_icp.Disable()
 
-    def GetCurrentCoord(self):
+    def _probe_pose(self):
         coord_raw, visible = self.tracker.TrackerCoordinates.GetCoordinates()
         required = 2 if self.ref_mode_id else 1
         if (
@@ -4944,10 +4980,36 @@ class ICPCorregistrationDialog(wx.Dialog):
             or not np.isfinite(coord_raw[:required]).all()
         ):
             return None
-        coord, _ = dcr.corregistrate_probe(self.m_change, None, coord_raw, self.ref_mode_id)
-        if not np.isfinite(coord[:3]).all():
+        _, pose = dcr.corregistrate_probe(self.m_change, self.r_stylus, coord_raw, self.ref_mode_id)
+        return pose if np.isfinite(pose).all() else None
+
+    def GetCurrentCoord(self):
+        pose = self._probe_pose()
+        if pose is None:
             return None
-        return np.array([coord[0], -coord[1], coord[2]])
+        return pose[:3, 3] * [1, -1, 1]
+
+    def _update_probe(self, evt):
+        if not self.IsShownOnScreen() or self.locator is None:
+            return
+        pose = self._probe_pose()
+        if pose is None:
+            if self.probe_actor.GetVisibility():
+                self.probe_actor.VisibilityOff()
+                self.probe_tip.VisibilityOff()
+                self.interactor.Render()
+            return
+        if self.m_icp is not None:
+            # Only the preview follows the fit. Check point and acquisition need the raw tip.
+            pose = dcr.apply_icp(pose, (True, self.m_icp))
+            # Keep the stylus rigid even for similarity and affine fits.
+            u, _, vt = np.linalg.svd(self.m_icp[:3, :3])
+            pose[:3, :3] = u @ vt @ pose[:3, :3]
+        matrix = ProbeVisualizer.pose_matrix(pose)
+        for actor in (self.probe_actor, self.probe_tip):
+            actor.SetUserMatrix(matrix)
+            actor.VisibilityOn()
+        self.SetCameraVolume(matrix.MultiplyPoint((0, 0, 0, 1))[:3])
 
     def AddMarker(self, size: int, colour: tuple[int, int, int], coord: np.ndarray) -> None:
         """
@@ -5008,32 +5070,31 @@ class ICPCorregistrationDialog(wx.Dialog):
         return m
 
     def SetCameraVolume(self, position: Sequence[float]) -> None:
-        """
-        Positioning of the camera based on the acquired point
-        :param position: x, y, z of the last acquired point
-        :return:
-        """
+        """Keep the tip in focus while showing the shaft from an oblique angle."""
         cam_focus = np.asarray(position)
         cam = self.ren.GetActiveCamera()
 
         if self.initial_focus is None:
             self.initial_focus = np.array(cam.GetFocalPoint())
 
-        cam_pos0 = np.array(cam.GetPosition())
-        cam_focus0 = np.array(cam.GetFocalPoint())
-        v0 = cam_pos0 - cam_focus0
-        v0n = np.sqrt(inner1d(v0, v0))
-
-        v1 = cam_focus - self.initial_focus
-
-        v1n = np.sqrt(inner1d(v1, v1))
-        if not v1n:
-            v1n = 1.0
-        cam_pos = (v1 / v1n) * v0n + cam_focus
-
+        radial = cam_focus - self.initial_focus
+        distance = np.linalg.norm(radial)
+        if distance < 1e-6:
+            self.interactor.Render()
+            return
+        radial /= distance
+        side = np.cross(cam.GetViewUp(), radial)
+        if np.linalg.norm(side) < 1e-6:
+            side = np.cross(np.eye(3)[np.argmin(abs(radial))], radial)
+        side /= np.linalg.norm(side)
+        angle = np.radians(30)
+        direction = np.cos(angle) * radial + np.sin(angle) * side
+        cam_pos = cam_focus + cam.GetDistance() * direction
         cam.SetFocalPoint(cam_focus)
         cam.SetPosition(cam_pos)
+        cam.SetViewUp(np.cross(radial, side))
 
+        self.ren.ResetCameraClippingRange()
         self.interactor.Render()
 
     def CheckTransformedPointsDistribution(
