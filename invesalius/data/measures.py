@@ -8,7 +8,11 @@ import numpy as np
 import wx
 from vtkmodules.vtkCommonCore import vtkMath
 from vtkmodules.vtkCommonDataModel import vtkPointLocator
-from vtkmodules.vtkFiltersCore import vtkAppendPolyData, vtkTriangleFilter
+from vtkmodules.vtkFiltersCore import (
+    vtkAppendPolyData,
+    vtkImplicitPolyDataDistance,
+    vtkTriangleFilter,
+)
 from vtkmodules.vtkFiltersModeling import vtkDijkstraGraphGeodesicPath
 from vtkmodules.vtkFiltersSources import (
     vtkArcSource,
@@ -298,6 +302,11 @@ class MeasurementManager:
                         m.points.append((p1[0], p1[1] + 25, p1[2] + 25))
                 elif m.type == const.ANGULAR:
                     mr = AngularMeasure(m.colour, representation)
+                elif m.type == const.CURVED_LINEAR:
+                    mr = GeodesicMeasure(m.colour, representation, multi_point=len(m.points) > 2)
+                    mr.SetSavedValue(m.value)
+                    mr.SetSurface(find_nearest_surface(m.points, max_distance=max(spacing)))
+                    mr.finalize()
                 else:
                     mr = AngularMeasure(m.colour, representation)
                 self.current = (m, mr)
@@ -306,8 +315,8 @@ class MeasurementManager:
                     x, y, z = point
                     actors = mr.AddPoint(x, y, z)
 
-                if m.location == const.SURFACE:
-                    Publisher.sendMessage(("Add actors " + str(m.location)), actors=actors)
+                    if m.location == const.SURFACE:
+                        Publisher.sendMessage(("Add actors " + str(m.location)), actors=actors)
 
             self.current = None
 
@@ -612,6 +621,9 @@ class MeasurementManager:
         for index, (m, m_repr) in enumerate(self.measures):
             if m_repr == mr:
                 m.value = mr.GetValue()
+                if not m.visible:
+                    # Updating the item would show it as visible in the list
+                    break
                 # Safely update GUI with the new geodesic distance
                 Publisher.sendMessage(
                     "Update measurement info in GUI",
@@ -1065,9 +1077,37 @@ class LinearMeasure:
         self.Remove()
 
 
+def find_nearest_surface(points, max_distance):
+    """
+    Find the project surface on which the given points were measured.
+
+    Returns the polydata of the surface closest to the points, or None if every surface
+    has at least one point farther than max_distance (mm) from it.
+    """
+    nearest = None
+    nearest_distance = max_distance
+    for surface in prj.Project().surface_dict.values():
+        polydata = surface.polydata
+        if not polydata or polydata.GetNumberOfCells() == 0:
+            continue
+
+        surface_distance = vtkImplicitPolyDataDistance()
+        surface_distance.SetInput(polydata)
+        # All points must be on the surface, so consider the farthest one
+        distance = max(abs(surface_distance.EvaluateFunction(point)) for point in points)
+        if distance <= nearest_distance:
+            nearest = polydata
+            nearest_distance = distance
+    return nearest
+
+
 class GeodesicMeasure(LinearMeasure):
-    def __init__(self, colour=(1, 0, 0), representation=None):
+    def __init__(self, colour=(1, 0, 0), representation=None, multi_point=None):
         super().__init__(colour, representation)
+        if multi_point is None:
+            multi_point = ses.Session().GetConfig("geodesic_multi_point", False)
+        self.multi_point = multi_point
+        self.visible = True
         self.surface_polydata = None
         self._path_length = 0.0  # cached geodesic length (mm)
         self._path_computed = False  # True once _compute_and_publish_path finished
@@ -1076,7 +1116,7 @@ class GeodesicMeasure(LinearMeasure):
 
     def IsComplete(self):
         """Report complete based on the geodesic mode (two-point or multi-point)."""
-        if ses.Session().GetConfig("geodesic_multi_point", False):
+        if self.multi_point:
             return self._is_finalized
         return self.point_actor1 is not None and self.point_actor2 is not None
 
@@ -1085,6 +1125,16 @@ class GeodesicMeasure(LinearMeasure):
 
     def SetSurface(self, polydata):
         self.surface_polydata = polydata
+
+    def SetSavedValue(self, value):
+        """Set the length read from the project, kept if the surface is not available."""
+        self._path_length = value
+
+    def SetVisibility(self, v):
+        # The line and text may be created later, by _compute_and_publish_path
+        self.visible = v
+        for actor in self.GetActors():
+            actor.SetVisibility(v)
 
     def SetPoint1(self, x, y, z):
         """Override to properly update geodesic measurement endpoint."""
@@ -1128,7 +1178,7 @@ class GeodesicMeasure(LinearMeasure):
 
     def AddPoint(self, x, y, z):
         """Override to support multi-point geodesic measurements."""
-        if not ses.Session().GetConfig("geodesic_multi_point", False):
+        if not self.multi_point:
             if not self.point_actor1:
                 self.SetPoint1(x, y, z)
                 self.point_actors = [self.point_actor1]
@@ -1186,6 +1236,9 @@ class GeodesicMeasure(LinearMeasure):
             if self.text_actor:
                 path_actors.append(self.text_actor)
 
+            for actor in path_actors:
+                actor.SetVisibility(self.visible)
+
             if path_actors:
                 Publisher.sendMessage("Add actors " + str(const.SURFACE), actors=path_actors)
 
@@ -1200,11 +1253,11 @@ class GeodesicMeasure(LinearMeasure):
                 pass  # Ignore if cursor wasn't started
 
     def _draw_line(self):
-        if not self.surface_polydata:
-            super()._draw_line()
+        if len(self.points) < 2:
             return
 
-        if len(self.points) < 2:
+        if not self.surface_polydata:
+            self._draw_straight_segments()
             return
 
         # Validate polydata type — only Accept vtkPolyData, not vtkImageData
@@ -1254,12 +1307,26 @@ class GeodesicMeasure(LinearMeasure):
             return
 
         self._path_length = total_length
+        self._create_line_actor(combined_path)
 
+    def _draw_straight_segments(self):
+        """Join the points with straight lines, used when the surface is not available."""
+        append_filter = vtkAppendPolyData()
+        for p_start, p_end in zip(self.points, self.points[1:]):
+            line = vtkLineSource()
+            line.SetPoint1(p_start)
+            line.SetPoint2(p_end)
+            line.Update()
+            append_filter.AddInputData(line.GetOutput())
+        append_filter.Update()
+        self._create_line_actor(append_filter.GetOutput())
+
+    def _create_line_actor(self, path):
         # Render as a solid 3D tube for clear visibility on the surface
         from vtkmodules.vtkFiltersCore import vtkTubeFilter
 
         tube = vtkTubeFilter()
-        tube.SetInputData(combined_path)
+        tube.SetInputData(path)
         tube.SetRadius(0.1)
         tube.SetNumberOfSides(8)
         tube.Update()
@@ -1282,10 +1349,6 @@ class GeodesicMeasure(LinearMeasure):
         return 0.0
 
     def _draw_text(self):
-        if not self.surface_polydata:
-            super()._draw_text()
-            return
-
         if len(self.points) < 2:
             return
 
