@@ -220,30 +220,13 @@ class CorticalSourceSeries:
             raise ValueError("The cortical representation has no compatible anatomy metadata.")
         if self.brainstorm_surface is not None:
             return _read_brainstorm_display_surface(self, representation)
-        points = []
-        offset = 0
-        for side, count in zip(("lh", "rh"), self.hemisphere_sizes):
-            path = self.subject_files[representation][side]
-            vertices, faces = _read_cortical_surface(path)
-            reference = (
-                self.triangles[
-                    (self.triangles[:, 0] >= offset) & (self.triangles[:, 0] < offset + count)
-                ]
-                - offset
-            )
-            if (
-                vertices.shape != (count, 3)
-                or not np.isfinite(vertices).all()
-                or not np.array_equal(faces, reference)
-            ):
-                raise ValueError(
-                    f"The {side} {representation} surface is incompatible with the imported mesh."
-                )
-            points.append(vertices)
-            offset += count
-        registered = nib.affines.apply_affine(self.surface_to_project_ras, np.concatenate(points))
-        if not np.isfinite(registered).all():
-            raise ValueError("The cortical representation has invalid project coordinates.")
+        registered = read_matching_surface(
+            self.subject_files[representation],
+            representation,
+            self.hemisphere_sizes,
+            self.triangles,
+            self.surface_to_project_ras,
+        )
         return registered, self.triangles, self.vertex_sources, hemispheres
 
     def read_curvature(self):
@@ -323,9 +306,17 @@ def read_source_reconstruction(config, base_dir=".", mat_cache=None):
     registration = _affine(config["scanner_ras_to_project_ras"])
     mesh_metadata = {}
     if mesh is None:
-        points, triangles, source_vertices, hemisphere_sizes, subject_files, surface_to_scanner = (
-            _read_freesurfer_source_mesh(config, base_dir, sources)
+        points, triangles, hemisphere_sizes, subject_files, surface_to_scanner = (
+            read_freesurfer_mesh(config, base_dir)
         )
+        indices = []
+        offset = 0
+        for side, stc, size in zip(("lh", "rh"), sources, hemisphere_sizes):
+            if len(stc.vertices) and stc.vertices.max() >= size:
+                raise ValueError(f"Source vertex IDs exceed the {side} surface vertex count.")
+            indices.append(stc.vertices.astype(np.int64) + offset)
+            offset += size
+        source_vertices = np.concatenate(indices)
         mesh_metadata["base_representation"] = "pial"
     else:
         points, triangles, surface_to_scanner, mesh_metadata = mesh
@@ -693,7 +684,32 @@ def _surface_to_scanner_ras(metadata):
     return _affine(_affine(header.get_affine()) @ np.linalg.inv(_affine(header.get_vox2ras_tkr())))
 
 
-def _read_freesurfer_source_mesh(config, base_dir, sources):
+def read_matching_surface(paths, representation, sizes, triangles, transform):
+    points = []
+    offset = 0
+    for side, count in zip(("lh", "rh"), sizes):
+        path = paths[side]
+        vertices, faces = _read_cortical_surface(path)
+        reference = (
+            triangles[(triangles[:, 0] >= offset) & (triangles[:, 0] < offset + count)] - offset
+        )
+        if (
+            vertices.shape != (count, 3)
+            or not np.isfinite(vertices).all()
+            or not np.array_equal(faces, reference)
+        ):
+            raise ValueError(
+                f"The {side} {representation} surface is incompatible with the imported mesh."
+            )
+        points.append(vertices)
+        offset += count
+    registered = nib.affines.apply_affine(transform, np.concatenate(points))
+    if not np.isfinite(registered).all():
+        raise ValueError("The cortical representation has invalid project coordinates.")
+    return registered
+
+
+def read_freesurfer_mesh(config, base_dir):
     anatomy_keys = ("subject_dir",) if "subject_dir" in config else ("lh_surface", "rh_surface")
     for key in anatomy_keys:
         if key not in config:
@@ -726,9 +742,9 @@ def _read_freesurfer_source_mesh(config, base_dir, sources):
         surface_to_scanner = _affine(
             _affine(mri.affine) @ np.linalg.inv(_affine(mri.header.get_vox2ras_tkr()))
         )
-    points, triangles, source_vertices = [], [], []
+    points, triangles = [], []
     offset = 0
-    for side, stc in zip(("lh", "rh"), sources):
+    for side in ("lh", "rh"):
         surface_path = surface_paths[side]
         if "mri" in config:
             vertices, faces = nib.freesurfer.read_geometry(surface_path)
@@ -740,8 +756,6 @@ def _read_freesurfer_source_mesh(config, base_dir, sources):
             vertices, faces = _validate_source_mesh(vertices, faces)
         except ValueError as error:
             raise ValueError(f"Invalid {side} cortical surface geometry.") from error
-        if len(stc.vertices) and stc.vertices.max() >= len(vertices):
-            raise ValueError(f"Source vertex IDs exceed the {side} surface vertex count.")
         if "mri" not in config:
             geometry = _surface_to_scanner_ras(metadata)
             if surface_to_scanner is not None and not np.allclose(
@@ -751,13 +765,11 @@ def _read_freesurfer_source_mesh(config, base_dir, sources):
             surface_to_scanner = geometry
         points.append(vertices)
         triangles.append(faces.astype(np.int64) + offset)
-        source_vertices.append(stc.vertices.astype(np.int64) + offset)
         offset += len(vertices)
     hemisphere_sizes = tuple(len(vertices) for vertices in points)
     points = np.concatenate(points)
     triangles = np.concatenate(triangles)
-    source_vertices = np.concatenate(source_vertices)
-    return points, triangles, source_vertices, hemisphere_sizes, subject_files, surface_to_scanner
+    return points, triangles, hemisphere_sizes, subject_files, surface_to_scanner
 
 
 # STC and MNE H5 readers

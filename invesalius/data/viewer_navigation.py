@@ -42,6 +42,7 @@ from invesalius.data.navigation_scene import NavigationScene
 from invesalius.data.visualization.eeg_visualizer import EEGElectrodeVisualizer
 from invesalius.data.visualization.probe_visualizer import ProbeVisualizer
 from invesalius.data.visualization.vector_field_visualizer import VectorFieldVisualizer
+from invesalius.i18n import tr as _
 from invesalius.math_utils import inner1d
 from invesalius.navigation.eeg_electrodes import EEGElectrodeManager
 from invesalius.navigation.efield_navigation import EFieldNavigation
@@ -470,7 +471,7 @@ class NavigationView:
         if active and self.time_series is None:
             from invesalius.gui.widgets.time_series_panel import TimeSeriesPanel
 
-            self.time_series = TimeSeriesPanel(self.view)
+            self.time_series = TimeSeriesPanel(self.view, _("EEG/MEG time series"))
             self.view.GetSizer().Add(self.time_series, 0, wx.EXPAND)
             self.time_series.Hide()
         if self.time_series is None:

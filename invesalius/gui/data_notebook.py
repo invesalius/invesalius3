@@ -1716,12 +1716,19 @@ class SurfacesListCtrlPanel(InvListCtrl):
         modes = painting.available_modes(surface)
         if modes:
             modes_menu = wx.Menu()
+
+            def select_map(name):
+                try:
+                    painting.select(surface, name)
+                except (ValueError, OSError, EOFError) as error:
+                    wx.MessageBox(str(error), _("Color map mode"), wx.OK | wx.ICON_ERROR)
+
             for name, label in [("", _("Original"))] + [(mode.name, mode.name) for mode in modes]:
                 item = modes_menu.AppendRadioItem(wx.ID_ANY, label)
                 item.Check(surface.painting_mode == name)
                 modes_menu.Bind(
                     wx.EVT_MENU,
-                    lambda evt, name=name: painting.select(surface, name),
+                    lambda evt, name=name: select_map(name),
                     item,
                 )
             surface_context_menu.AppendSubMenu(modes_menu, _("Color map mode"))
@@ -2777,7 +2784,6 @@ class MeasuresListCtrlPanel(InvListCtrl):
 
     def OnClickItem(self, evt):
         self._click_check = False
-        pos_x = evt.GetPosition()[0]
         item_idx, flag = self.HitTest(evt.GetPosition())
         if item_idx > -1:
             column_clicked = self.get_column_clicked(evt.GetPosition())
