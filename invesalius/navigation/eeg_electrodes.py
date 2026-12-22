@@ -30,7 +30,6 @@ from invesalius.data.markers.surface_geometry import (
     SCALP_NORMAL_AVERAGING_RADIUS_MM,
     SurfaceGeometry,
 )
-from invesalius.data.visualization.probe_guidance import ProbeCameraMode
 from invesalius.i18n import tr as _
 from invesalius.pubsub import pub as Publisher
 from invesalius.utils import Singleton
@@ -56,7 +55,6 @@ class EEGElectrodeManager(metaclass=Singleton):
         self._electrodes: dict[str, EEGElectrode] = {}
         self.surface_geometry = SurfaceGeometry()
         self.registration_active = False
-        self.camera_mode = ProbeCameraMode.OBLIQUE
         self.labels_visible = True
         self.navigation_on = False
         self._probe_position = None

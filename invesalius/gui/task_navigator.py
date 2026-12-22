@@ -61,7 +61,6 @@ import invesalius.session as ses
 from invesalius import inv_paths, utils
 from invesalius.data.markers.marker import Marker, MarkerType
 from invesalius.data.markers.surface_geometry import SurfaceGeometry
-from invesalius.data.visualization.probe_guidance import ProbeCameraMode
 from invesalius.data.visualization.surface_painting_visualizer import SurfacePainting
 from invesalius.gui import deep_learning_seg_dialog
 from invesalius.gui.widgets.fiducial_buttons import OrderedFiducialButtons
@@ -2607,12 +2606,6 @@ class ControlPanel(wx.Panel):
 
         scroll_sizer = wx.BoxSizer(wx.VERTICAL)
         scroll_sizer.Add(navigation_buttons_sizer, 0, wx.ALIGN_CENTER_HORIZONTAL | wx.ALL, 10)
-        self.eeg_camera = dlg.create_probe_camera_choice(
-            scroll_panel, self.eeg_electrodes.camera_mode
-        )
-        self.eeg_camera.Bind(wx.EVT_CHOICE, self.OnEEGCameraChoice)
-        self.eeg_camera.Show(self.eeg_electrodes.registration_active)
-        scroll_sizer.Add(self.eeg_camera, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         scroll_sizer.Add(self.robots_sizer, 0, wx.ALIGN_CENTER_HORIZONTAL | wx.BOTTOM, 10)
         scroll_panel.SetSizer(scroll_sizer)
 
@@ -2973,12 +2966,7 @@ class ControlPanel(wx.Panel):
             focus=True,
         )
 
-    def OnEEGCameraChoice(self, evt):
-        self.eeg_electrodes.camera_mode = ProbeCameraMode(evt.GetSelection())
-
     def OnEEGRegistrationModeChanged(self, active):
-        if self.eeg_camera.Show(active):
-            self.LayoutControls()
         self.UpdateToggleButton(self.eeg_registration_button, active)
         if active:
             self.PressTrackObjectButton(False)
@@ -3071,14 +3059,14 @@ class ControlPanel(wx.Panel):
             for p in self.robot_panels.values():
                 p.ShowLabel(True)
 
-        self.LayoutControls()
+        self.LayoutRobotPanels()
 
     def OnRobotConnectionChanged(self, enabled=False, robot_id=None):
         panel = self.robot_panels.get(robot_id)
         if panel is not None and panel.Show(panel.robot.IsConnected()):
-            self.LayoutControls()
+            self.LayoutRobotPanels()
 
-    def LayoutControls(self):
+    def LayoutRobotPanels(self):
         self.scroll_panel.InvalidateBestSize()
         self.scroll_panel.GetSizer().Fit(self.scroll_panel)
         self.sizer.SetSizeHints(self)

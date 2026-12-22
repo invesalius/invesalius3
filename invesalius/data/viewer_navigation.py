@@ -40,8 +40,7 @@ from invesalius import inv_paths
 from invesalius.data.coordinates import coil_projection_ray
 from invesalius.data.navigation_scene import NavigationScene
 from invesalius.data.visualization.eeg_visualizer import EEGElectrodeVisualizer
-from invesalius.data.visualization.probe_guidance import ProbeGuidance
-from invesalius.data.visualization.probe_visualizer import ProbeVisualizer
+from invesalius.data.visualization.probe_visualizer import ProbeGuidance, ProbeVisualizer
 from invesalius.data.visualization.vector_field_visualizer import VectorFieldVisualizer
 from invesalius.navigation.eeg_electrodes import EEGElectrodeManager
 from invesalius.navigation.efield_navigation import EFieldNavigation
@@ -947,10 +946,8 @@ class NavigationView:
             self.probe_guidance.hide()
             return
         try:
-            projected, _ = geometry.GetOuterPointOnScalp(position, create_surface=False)
+            projected, normal = geometry.GetOuterPointOnScalp(position, create_surface=False)
         except RuntimeError:
             # An open mesh may have no intersection along the capture ray.
-            projected = None
-        self.probe_guidance.update(
-            position, surface["polydata"], projected, self.eeg_electrodes.camera_mode
-        )
+            projected = normal = None
+        self.probe_guidance.update(position, surface["polydata"], projected, normal=normal)
