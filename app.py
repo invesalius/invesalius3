@@ -514,6 +514,9 @@ def use_cmd_optargs(args):
                 Publisher.sendMessage("Open project", filepath=path)
                 check_for_export(args)
                 return True
+            if args.no_gui:
+                print(f"Error: Project file not found: {file}", file=sys.stderr)
+                sys.exit(1)
 
     return False
 
