@@ -175,7 +175,9 @@ STYLUS_AXES = tr.euler_matrix(0, 0, -np.pi / 2, axes="rxyz")[:3, :3]
 STYLUS_UP_VTK = np.diag([-1, 1, 1]) @ tr.euler_matrix(np.pi / 2, 0, 0, axes="rxyz")[:3, :3]
 
 
-def corregistrate_probe(m_change, r_stylus, coord_raw, ref_mode_id, icp=(False, None)):
+def corregistrate_probe(
+    m_change, r_stylus, coord_raw, ref_mode_id, icp=(False, None), *, eeg_registration=False
+):
     m_probe = compute_marker_transformation(coord_raw, 0)
 
     # transform probe to reference system if dynamic ref_mode
@@ -188,20 +190,21 @@ def corregistrate_probe(m_change, r_stylus, coord_raw, ref_mode_id, icp=(False, 
     m_probe_ref[2, -1] = -m_probe_ref[2, -1]
 
     # translate m_probe_ref from tracker to image space
-    m_img = m_change @ m_probe_ref
+    m_img = apply_icp(m_change @ m_probe_ref, icp)
     current = m_probe_ref[:3, :3]
-    if r_stylus is None:
-        m_img[:3, :3] = np.diag([-1, 1, 1]) @ STYLUS_AXES @ current @ STYLUS_AXES.T
-    else:
+    if eeg_registration and r_stylus is not None:
         # Recover the recorded pose without changing the saved calibration format.
         recorded = STYLUS_AXES.T @ r_stylus.T @ STYLUS_UP_VTK @ STYLUS_AXES
         # Express motion since calibration in the same VTK frame as the tracked tip.
         to_vtk = np.diag([1, -1, 1]) @ m_change[:3, :3] @ np.diag([1, 1, -1])
         motion = to_vtk @ current @ recorded.T @ to_vtk.T
         m_img[:3, :3] = motion @ STYLUS_UP_VTK
+    else:
+        if r_stylus is None:
+            r_stylus = np.diag([-1, 1, 1])
+        m_img[:3, :3] = r_stylus @ STYLUS_AXES @ current @ STYLUS_AXES.T
 
-    if icp[0]:
-        m_img = apply_icp(m_img, icp)
+    if eeg_registration and icp[0]:
         # Keep the stylus rigid even for similarity and affine fits.
         u, _, vt = np.linalg.svd(icp[1][:3, :3])
         m_img[:3, :3] = u @ vt @ m_img[:3, :3]
@@ -420,7 +423,12 @@ class CoordinateCorregistrate(threading.Thread):
 
                 coord_raw, marker_visibilities = self.tracker.TrackerCoordinates.GetCoordinates()
                 coord_probe, m_img_probe = corregistrate_probe(
-                    m_change, r_stylus, coord_raw, self.ref_mode_id, icp
+                    m_change,
+                    r_stylus,
+                    coord_raw,
+                    self.ref_mode_id,
+                    icp,
+                    eeg_registration=self.navigation.eeg_electrodes.registration_active,
                 )
 
                 coords = {"probe": coord_probe}

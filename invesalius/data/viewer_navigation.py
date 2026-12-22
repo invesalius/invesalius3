@@ -348,7 +348,8 @@ class NavigationView:
         self.eeg_visualizer = EEGElectrodeVisualizer(
             self.ren, self.actor_factory, self.eeg_electrodes
         )
-        self.OnEEGRegistrationModeChanged(self.eeg_electrodes.registration_active)
+        if self.eeg_electrodes.registration_active:
+            self.OnEEGRegistrationModeChanged(True)
         for scene in self.scenes:
             self.probe_visualizer.add_renderer(scene.ren)
 
@@ -926,15 +927,14 @@ class NavigationView:
             scene.tracts_status = False
 
     def OnEEGRegistrationModeChanged(self, active):
-        if active:
-            self.probe_visualizer.ShowProbe(True)
-        else:
+        probe = self.probe_visualizer
+        probe.require_tracking = active
+        if not active:
             self.probe_guidance.hide()
+        probe.ShowProbe(active or probe.show_probe)
 
     def UpdateProbePose(self, m_img, coord, probe_visible, head_visible):
-        probe = self.probe_visualizer
-        visible = self.nav_status and probe.show_probe and probe_visible and head_visible
-        position = probe.apply_pose(probe.probe_actor, m_img if visible else None)
+        position = self.probe_visualizer.UpdateProbePose(m_img, coord, probe_visible, head_visible)
         if not self.eeg_electrodes.registration_active:
             return
         if position is None:

@@ -21,6 +21,7 @@ class ProbeVisualizer:
 
     def __init__(self, renderer):
         self.renderers = [renderer]
+        self.require_tracking = False
 
         self.probe_actor = None
         self.show_probe = False
@@ -52,15 +53,14 @@ class ProbeVisualizer:
 
     def OnNavigationStatus(self, nav_status, vis_status):
         self.is_navigating = nav_status
-        if not nav_status:
+        if not nav_status and self.require_tracking:
             self.probe_actor.VisibilityOff()
 
     def ShowProbe(self, state):
         self.show_probe = state
 
         if self.probe_actor:
-            if not state:
-                self.probe_actor.VisibilityOff()
+            self.probe_actor.SetVisibility(state and not self.require_tracking)
             if not self.is_navigating:
                 Publisher.sendMessage("Render volume viewer")
 
@@ -104,16 +104,16 @@ class ProbeVisualizer:
                 renderer.RemoveActor(self.probe_actor)
             self.probe_actor = None
 
-    @staticmethod
-    def apply_pose(actor, m_img):
-        """Display a tracked pose and return its tip in the renderer's coordinates."""
-        if m_img is None or not np.isfinite(m_img).all():
-            actor.VisibilityOff()
+    def UpdateProbePose(self, m_img, coord, probe_visible, head_visible):
+        tracked = probe_visible and head_visible and m_img is not None and np.isfinite(m_img).all()
+        if self.require_tracking:
+            tracked = self.is_navigating and self.show_probe and tracked
+            self.probe_actor.SetVisibility(bool(tracked))
+        if not tracked:
             return None
         pose = m_img.copy()
         pose[1, 3] *= -1
-        actor.SetUserMatrix(vtku.numpy_to_vtkMatrix4x4(pose))
-        actor.VisibilityOn()
+        self.probe_actor.SetUserMatrix(vtku.numpy_to_vtkMatrix4x4(pose))
         return pose[:3, 3]
 
 

@@ -82,7 +82,7 @@ class NavigationHub(metaclass=Singleton):
             # Break when we have 2 robots
             if len(self.robots.robots_by_id) == 2:
                 break
-        self.eeg_electrodes = EEGElectrodeManager()
+        self.eeg_electrodes = self.navigation.eeg_electrodes
         self.markers = MarkersControl(navigation=self.navigation)
         self.mep_visualizer = MEPVisualizer()
         Publisher.sendMessage("Add navigation context to interactive shell")
@@ -378,6 +378,7 @@ class Navigation(metaclass=Singleton):
         self.coil_registrations = {}
         self.track_coil = False
         self.probe_only = False
+        self.eeg_electrodes = EEGElectrodeManager()
         self.main_coil = None  # Which coil to track with pointer
         self.m_change = None
         self.r_stylus = None
