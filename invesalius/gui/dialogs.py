@@ -4593,6 +4593,14 @@ class ObjectCalibrationDialog(wx.Dialog):
         evt.Skip()
 
 
+def create_probe_camera_choice(parent, mode):
+    choice = wx.Choice(parent, choices=[_("Follow probe"), _("Oblique view"), _("Free camera")])
+    choice.SetSelection(mode)
+    choice.SetName(_("Probe camera"))
+    choice.SetToolTip(_("The camera follows the probe unless Free camera is selected."))
+    return choice
+
+
 class ICPCorregistrationDialog(wx.Dialog):
     def __init__(self, navigation: "Navigation", tracker: "Tracker"):
         import invesalius.project as prj

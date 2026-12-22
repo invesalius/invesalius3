@@ -122,9 +122,6 @@ class NavigationScene:
         self.m_target = None
         self._target_coil_enabled = False
         self.stored_camera_settings = None
-        self.initial_focus = None
-        self.camera_show_object = None
-        self.use_volumetric_camera = False
         self.coil_visualizer = None
         self.marker_visualizer = None
         self.robot_force_visualizer = None
@@ -135,7 +132,6 @@ class NavigationScene:
         self.object_orientation_torus_actor = None
         self.distance_text = None
         self.robot_warnings_text = None
-        self.pTarget = [0.0, 0.0, 0.0]
         self.actor_tracts = None
         self.tracts_status = False
         self.mark_actor = None
@@ -430,7 +426,6 @@ class NavigationScene:
                 self.ren.RemoveActor(text.actor)
         self.distance_text = None
         self.robot_warnings_text = None
-        self.camera_show_object = None
         if show_projection:
             for actor in (self.object_orientation_torus_actor, self.obj_projection_arrow_actor):
                 if actor is not None:

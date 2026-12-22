@@ -170,12 +170,12 @@ def image_to_tracker(m_change, coord_raw, target, icp, obj_data):
     return m_target_in_tracker
 
 
-def corregistrate_probe(m_change, r_stylus, coord_raw, ref_mode_id, icp=[None, None]):
-    if r_stylus is None:
-        # utils.debug("STYLUS ORIENTATION NOT DEFINED!")
-        r_stylus = np.eye(3)
-        r_stylus[0] = -r_stylus[0]  # Flip over vtk x-axis
+# The saved stylus calibration uses the tracker's X axis and the mesh's Y axis.
+STYLUS_AXES = tr.euler_matrix(0, 0, -np.pi / 2, axes="rxyz")[:3, :3]
+STYLUS_UP_VTK = np.diag([-1, 1, 1]) @ tr.euler_matrix(np.pi / 2, 0, 0, axes="rxyz")[:3, :3]
 
+
+def corregistrate_probe(m_change, r_stylus, coord_raw, ref_mode_id, icp=(False, None)):
     m_probe = compute_marker_transformation(coord_raw, 0)
 
     # transform probe to reference system if dynamic ref_mode
@@ -184,19 +184,27 @@ def corregistrate_probe(m_change, r_stylus, coord_raw, ref_mode_id, icp=[None, N
     else:
         m_probe_ref = m_probe
 
-    # invert y coordinate
+    # Tracker fiducials use inverted Z.
     m_probe_ref[2, -1] = -m_probe_ref[2, -1]
 
     # translate m_probe_ref from tracker to image space
     m_img = m_change @ m_probe_ref
-    m_img = apply_icp(m_img, icp)
+    current = m_probe_ref[:3, :3]
+    if r_stylus is None:
+        m_img[:3, :3] = np.diag([-1, 1, 1]) @ STYLUS_AXES @ current @ STYLUS_AXES.T
+    else:
+        # Recover the recorded pose without changing the saved calibration format.
+        recorded = STYLUS_AXES.T @ r_stylus.T @ STYLUS_UP_VTK @ STYLUS_AXES
+        # Express motion since calibration in the same VTK frame as the tracked tip.
+        to_vtk = np.diag([1, -1, 1]) @ m_change[:3, :3] @ np.diag([1, 1, -1])
+        motion = to_vtk @ current @ recorded.T @ to_vtk.T
+        m_img[:3, :3] = motion @ STYLUS_UP_VTK
 
-    # Rotate from trk system where stylus points in x-axis to vtk-system where stylus points in y-axis
-    R = tr.euler_matrix(*np.radians([0, 0, -90]), axes="rxyz")[:3, :3]
-
-    # rotate m_probe_ref from tracker to image space
-    r_img = r_stylus @ R @ m_probe_ref[:3, :3] @ np.linalg.inv(R)
-    m_img[:3, :3] = r_img[:3, :3]
+    if icp[0]:
+        m_img = apply_icp(m_img, icp)
+        # Keep the stylus rigid even for similarity and affine fits.
+        u, _, vt = np.linalg.svd(icp[1][:3, :3])
+        m_img[:3, :3] = u @ vt @ m_img[:3, :3]
 
     # compute rotation angles
     angles = np.degrees(tr.euler_from_matrix(m_img, axes="sxyz"))
@@ -397,12 +405,6 @@ class CoordinateCorregistrate(threading.Thread):
         obj_datas = self.obj_datas
 
         icp = (self.use_icp, self.m_icp)
-        r_stylus_eff = r_stylus
-        if r_stylus_eff is None:
-            r_stylus_eff = np.eye(3)
-            r_stylus_eff[0] = -r_stylus_eff[0]  # Flip over vtk x-axis
-        probe_rot = tr.euler_matrix(*np.radians([0, 0, -90]), axes="rxyz")[:3, :3]
-        probe_rot_inv = np.linalg.inv(probe_rot)
         while not self.event.is_set():
             try:
                 efield_revision = self.navigation.e_field_revision
@@ -417,14 +419,8 @@ class CoordinateCorregistrate(threading.Thread):
                     continue
 
                 coord_raw, marker_visibilities = self.tracker.TrackerCoordinates.GetCoordinates()
-                coord_probe, m_img_probe = self._corregistrate_probe(
-                    m_change,
-                    r_stylus_eff,
-                    coord_raw,
-                    self.ref_mode_id,
-                    icp,
-                    probe_rot,
-                    probe_rot_inv,
+                coord_probe, m_img_probe = corregistrate_probe(
+                    m_change, r_stylus, coord_raw, self.ref_mode_id, icp
                 )
 
                 coords = {"probe": coord_probe}
@@ -490,43 +486,6 @@ class CoordinateCorregistrate(threading.Thread):
 
             # The sleep has to be in both threads
             sleep(self._loop_sleep)
-
-    def _corregistrate_probe(
-        self, m_change, r_stylus_eff, coord_raw, ref_mode_id, icp, probe_rot, probe_rot_inv
-    ):
-        m_probe = compute_marker_transformation(coord_raw, 0)
-
-        # transform probe to reference system if dynamic ref_mode
-        if ref_mode_id:
-            m_probe_ref = object_to_reference(coord_raw, m_probe)
-        else:
-            m_probe_ref = m_probe
-
-        # invert y coordinate
-        m_probe_ref[2, -1] = -m_probe_ref[2, -1]
-
-        # translate m_probe_ref from tracker to image space
-        m_img = m_change @ m_probe_ref
-        m_img = apply_icp(m_img, icp)
-
-        # rotate m_probe_ref from tracker to image space
-        r_img = r_stylus_eff @ probe_rot @ m_probe_ref[:3, :3] @ probe_rot_inv
-        m_img[:3, :3] = r_img[:3, :3]
-
-        # compute rotation angles
-        angles = np.degrees(tr.euler_from_matrix(m_img, axes="sxyz"))
-
-        # create output coordinate list
-        coord = (
-            m_img[0, -1],
-            m_img[1, -1],
-            m_img[2, -1],
-            angles[0],
-            angles[1],
-            angles[2],
-        )
-
-        return coord, m_img
 
     def _object_marker_to_center_cached(self, coord_raw, obj_cache):
         obj_id = obj_cache["obj_id"]

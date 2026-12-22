@@ -1,5 +1,6 @@
 import os
 
+import numpy as np
 import vtk
 
 import invesalius.data.vtk_utils as vtku
@@ -12,11 +13,12 @@ class ProbeVisualizer:
     A class for visualizing probe in the volume viewer.
     """
 
+    probe_path = os.path.join(inv_paths.OBJ_DIR, "stylus.stl")
+
     def __init__(self, renderer):
         self.renderers = [renderer]
 
         self.probe_actor = None
-        self.probe_path = os.path.join(inv_paths.OBJ_DIR, "stylus.stl")
         self.show_probe = False
         self.is_navigating = False
 
@@ -25,7 +27,6 @@ class ProbeVisualizer:
 
     def __bind_events(self):
         Publisher.subscribe(self.ShowProbe, "Show probe in viewer volume")
-        Publisher.subscribe(self.UpdateProbePose, "Update probe pose")
         Publisher.subscribe(self.OnNavigationStatus, "Navigation status")
 
     def dispose(self):
@@ -47,17 +48,26 @@ class ProbeVisualizer:
 
     def OnNavigationStatus(self, nav_status, vis_status):
         self.is_navigating = nav_status
+        if not nav_status:
+            self.probe_actor.VisibilityOff()
 
     def ShowProbe(self, state):
         self.show_probe = state
 
         if self.probe_actor:
-            self.probe_actor.SetVisibility(self.show_probe)
+            if not state:
+                self.probe_actor.VisibilityOff()
             if not self.is_navigating:
                 Publisher.sendMessage("Render volume viewer")
 
     def AddProbeActor(self, probe_path):
         self.RemoveProbeActor()
+        self.probe_actor = self.create_actor(probe_path)
+        for renderer in self.renderers:
+            renderer.AddActor(self.probe_actor)
+
+    @staticmethod
+    def create_actor(probe_path=probe_path):
         vtk_colors = vtk.vtkNamedColors()
         obj_polydata = vtku.CreateObjectPolyData(probe_path)
 
@@ -82,9 +92,7 @@ class ProbeVisualizer:
         probe_actor.GetProperty().SetOpacity(1.0)
         probe_actor.SetVisibility(0)
 
-        self.probe_actor = probe_actor
-        for renderer in self.renderers:
-            renderer.AddActor(self.probe_actor)
+        return probe_actor
 
     def RemoveProbeActor(self):
         if self.probe_actor is not None:
@@ -92,16 +100,17 @@ class ProbeVisualizer:
                 renderer.RemoveActor(self.probe_actor)
             self.probe_actor = None
 
-    def UpdateProbePose(self, m_img, coord, probe_visible, head_visible):
-        if not (probe_visible and head_visible):
-            return
-
-        m_img_flip = m_img.copy()
-        m_img_flip[1, -1] = -m_img_flip[1, -1]
-
-        m_img_vtk = vtku.numpy_to_vtkMatrix4x4(m_img_flip)
-
-        self.probe_actor.SetUserMatrix(m_img_vtk)
+    @staticmethod
+    def apply_pose(actor, m_img):
+        """Display a tracked pose and return its tip in the renderer's coordinates."""
+        if m_img is None or not np.isfinite(m_img).all():
+            actor.VisibilityOff()
+            return None
+        pose = m_img.copy()
+        pose[1, 3] *= -1
+        actor.SetUserMatrix(vtku.numpy_to_vtkMatrix4x4(pose))
+        actor.VisibilityOn()
+        return pose[:3, 3]
 
 
 """
