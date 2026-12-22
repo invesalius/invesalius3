@@ -155,10 +155,9 @@ class ProbeGuidance:
 
         self.distance = vtk.vtkTextActor()
         self.distance.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
-        self.distance.SetPosition(0.025, 0.96)
         text = self.distance.GetTextProperty()
-        text.SetJustificationToLeft()
-        text.SetVerticalJustificationToTop()
+        text.SetJustificationToRight()
+        text.SetVerticalJustificationToBottom()
         text.SetFontSize(16)
         text.SetBackgroundOpacity(0.7)
         for actor in (self.tip, self.projection, self.distance):

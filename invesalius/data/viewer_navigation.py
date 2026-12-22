@@ -950,4 +950,9 @@ class NavigationView:
         except RuntimeError:
             # An open mesh may have no intersection along the capture ray.
             projected = normal = None
+        x, y = const.TEXT_POS_RIGHT_DOWN
+        cube = self.view.orientation_widget
+        if cube is not None and cube.GetEnabled():
+            y += 0.15  # Reserve the bottom 15% for the orientation cube.
+        self.probe_guidance.distance.SetPosition(x, y)
         self.probe_guidance.update(position, surface["polydata"], projected, normal=normal)
