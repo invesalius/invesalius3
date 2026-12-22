@@ -2390,7 +2390,7 @@ class TrackerTab(wx.Panel):
             clear_all = True
             tracker_id = self.tracker.tracker_id
             self.tracker.DisconnectTracker()
-            self.tracker.SetTracker(tracker_id, n_coils=self.n_coils)
+            self.tracker.SetTrackerWithProgress(tracker_id, self.n_coils, self.GetTopLevelParent())
         else:
             clear_all = False
 
@@ -2399,7 +2399,6 @@ class TrackerTab(wx.Panel):
         Publisher.sendMessage("Coil selection done", done=False)
 
     def OnChooseTracker(self, evt, ctrl):
-        Publisher.sendMessage("Begin busy cursor")
         Publisher.sendMessage("Update status text in GUI", label=_("Configuring tracker ..."))
         if hasattr(evt, "GetSelection"):
             choice = evt.GetSelection()
@@ -2411,13 +2410,12 @@ class TrackerTab(wx.Panel):
 
         self.tracker.DisconnectTracker()
         self.tracker.ResetTrackerFiducials()
-        self.tracker.SetTracker(choice, n_coils=self.n_coils)
+        self.tracker.SetTrackerWithProgress(choice, self.n_coils, self.GetTopLevelParent())
         Publisher.sendMessage("Update status text in GUI", label=_("Ready"))
         Publisher.sendMessage("Tracker changed")
         Publisher.sendMessage("Reset coil selection", n_coils=self.n_coils, clear_all=True)
         Publisher.sendMessage("Coil selection done", done=False)
         ctrl.SetSelection(self.tracker.tracker_id)
-        Publisher.sendMessage("End busy cursor")
 
     def OnChooseReferenceMode(self, evt, ctrl):
         Navigation(None, None).SetReferenceMode(evt.GetSelection())

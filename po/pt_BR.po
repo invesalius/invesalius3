@@ -3969,6 +3969,10 @@ msgstr "Configurar robô"
 msgid "Configuring tracker ..."
 msgstr "Configurando rastreador..."
 
+#: invesalius/navigation/tracker.py:119
+msgid "Trying to connect to the tracking device..."
+msgstr "Tentando conectar ao dispositivo de rastreamento..."
+
 #: invesalius/gui/preferences.py:2029
 msgid "Robot is not connected and invalid IP!"
 msgstr "O robô não está conectado e o IP é inválido!"
