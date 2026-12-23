@@ -17,6 +17,7 @@ from vtkmodules.vtkFiltersCore import (
     vtkPolyDataConnectivityFilter,
     vtkPolyDataNormals,
     vtkQuadricDecimation,
+    vtkReverseSense,
 )
 from vtkmodules.vtkFiltersModeling import vtkFillHolesFilter
 from vtkmodules.vtkImagingCore import vtkImageFlip, vtkImageResample
@@ -175,17 +176,33 @@ def create_surface_piece(
         contour.SetValue(0, 127)  # initial threshold
     else:
         contour.SetValue(0, min_value)  # initial threshold
-        contour.SetValue(1, max_value)  # final threshold
     #  contour.ComputeScalarsOn()
     #  contour.ComputeGradientsOn()
     #  contour.ComputeNormalsOn()
     contour.ReleaseDataFlagOn()
     start = time.perf_counter()
     contour.Update()
+    polydata = contour.GetOutput()
+
+    if not from_binary:
+        # What is above the final threshold is a hole in the surface, so its wall has to
+        # face the other way. Otherwise its volume is added instead of subtracted.
+        upper = vtkContourFilter()
+        upper.SetInputData(image)
+        upper.SetValue(0, max_value + 0.5)  # max_value itself still belongs to the surface
+
+        reverse = vtkReverseSense()
+        reverse.SetInputConnection(upper.GetOutputPort())
+
+        append = vtkAppendPolyData()
+        append.AddInputData(polydata)
+        append.AddInputConnection(reverse.GetOutputPort())
+        append.Update()
+        polydata = append.GetOutput()
+
     duration = time.perf_counter() - start
     print(f"[PERF] Extraction (vtkContourFilter): {duration:.4f}s")
 
-    polydata = contour.GetOutput()
     del image
     del contour
 
