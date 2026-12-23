@@ -236,7 +236,8 @@ class Project(metaclass=Singleton):
         if type_ is None:
             type_ = self.modality
 
-        if type_ == "MRI":
+        # DICOM Modality (0008,0060) is "MR"; the NIfTI importer sets "MRI".
+        if type_ in ("MR", "MRI"):
             self.threshold_modes = self.presets.thresh_mri
         elif type_ == "CT":
             self.threshold_modes = self.presets.thresh_ct
