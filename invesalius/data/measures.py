@@ -1776,13 +1776,10 @@ class AngularMeasure:
         """
         v1 = [j - i for i, j in zip(self.points[0], self.points[1])]
         v2 = [j - i for i, j in zip(self.points[2], self.points[1])]
-        try:
-            cos = vtkMath.Dot(v1, v2) / (vtkMath.Norm(v1) * vtkMath.Norm(v2))
-        except ZeroDivisionError:
+        if vtkMath.Norm(v1) == 0 or vtkMath.Norm(v2) == 0:
             return 0.0
 
-        angle = math.degrees(math.acos(cos))
-        return angle
+        return math_utils.calculate_angle(v1, v2)
 
     def Remove(self):
         actors = self.GetActors()
