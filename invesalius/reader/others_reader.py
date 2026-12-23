@@ -17,6 +17,7 @@
 #    detalhes.
 # --------------------------------------------------------------------------
 
+import json
 import os
 
 import nibabel as nib
@@ -76,3 +77,36 @@ def ReadOthers(dir_):
         return False
 
     return imagedata
+
+
+def guess_modality(filename, matrix):
+    """
+    Return "CT" or "MRI" for a file opened with ReadOthers.
+
+    NIfTI and Analyze have no modality field. Use the JSON file dcm2niix writes
+    next to the image if there is one. If not, look at the values: air in CT is
+    near -1000 HU, and MR images rarely go below 0.
+
+    :param filename: file path
+    :param matrix: image values
+    :return: "CT" or "MRI"
+    """
+    if filename.lower().endswith(".gz"):
+        filename = filename[:-3]
+    root, extension = os.path.splitext(filename)
+
+    # MGH/MGZ and PAR/REC are MR formats
+    if extension.lower() not in (".nii", ".hdr", ".img"):
+        return "MRI"
+
+    try:
+        with open(root + ".json", encoding="utf-8") as sidecar:
+            modality = json.load(sidecar).get("Modality")
+    except (OSError, ValueError, AttributeError):
+        modality = None
+
+    if modality == "CT":
+        return "CT"
+    if modality == "MR":
+        return "MRI"
+    return "CT" if matrix.min() < -500 else "MRI"
