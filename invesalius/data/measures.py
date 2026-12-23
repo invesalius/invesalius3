@@ -1815,6 +1815,16 @@ class AngularMeasure:
         self.Remove()
 
 
+def _get_debug_mask_slice(slc, orientation):
+    """Return a 2D slice view of ``slc.current_mask.matrix`` for debug visualization."""
+    idx = slc.buffer_slices[orientation].index + 1
+    if orientation == "AXIAL":
+        return slc.current_mask.matrix[idx, 1:, 1:]
+    if orientation == "CORONAL":
+        return slc.current_mask.matrix[1:, idx, 1:]
+    return slc.current_mask.matrix[1:, 1:, idx]
+
+
 class CircleDensityMeasure(CanvasHandlerBase):
     def __init__(self, orientation, slice_number, colour=(255, 0, 0, 255), interactive=True):
         super().__init__(None)
@@ -2033,9 +2043,6 @@ class CircleDensityMeasure(CanvasHandlerBase):
             a = abs(self.point1[0] - self.center[0])
             b = abs(self.point2[1] - self.center[1])
 
-            n = slc.buffer_slices["AXIAL"].index + 1
-            m = slc.current_mask.matrix[n, 1:, 1:]
-
         elif orientation == "CORONAL":
             sx, sy = spacing[0], spacing[2]
             cx, cy = self.center[0], self.center[2]
@@ -2043,18 +2050,12 @@ class CircleDensityMeasure(CanvasHandlerBase):
             a = abs(self.point1[0] - self.center[0])
             b = abs(self.point2[2] - self.center[2])
 
-            n = slc.buffer_slices["CORONAL"].index + 1
-            m = slc.current_mask.matrix[1:, n, 1:]
-
         elif orientation == "SAGITAL":
             sx, sy = spacing[1], spacing[2]
             cx, cy = self.center[1], self.center[2]
 
             a = abs(self.point1[1] - self.center[1])
             b = abs(self.point2[2] - self.center[2])
-
-            n = slc.buffer_slices["SAGITAL"].index + 1
-            m = slc.current_mask.matrix[1:, 1:, n]
 
         #  a = np.linalg.norm(np.array(self.point1) - np.array(self.center))
         #  b = np.linalg.norm(np.array(self.point2) - np.array(self.center))
@@ -2067,8 +2068,9 @@ class CircleDensityMeasure(CanvasHandlerBase):
         #  test_img = np.zeros_like(img_slice)
         #  test_img[mask] = img_slice[mask]
         #  imsave('/tmp/manolo.png', test_img[::-1,:])
-        if DEBUG_DENSITY:
+        if DEBUG_DENSITY and slc.current_mask is not None:
             try:
+                m = _get_debug_mask_slice(slc, orientation)
                 m[:] = 0
                 m[mask] = 254
                 slc.buffer_slices[self.orientation].discard_vtk_mask()
@@ -2238,21 +2240,14 @@ class PolygonDensityMeasure(CanvasHandlerBase):
 
         if orientation == "AXIAL":
             sx, sy = spacing[0], spacing[1]
-            n = slc.buffer_slices["AXIAL"].index + 1
-            m = slc.current_mask.matrix[n, 1:, 1:]
             plg_points = [(x / sx, y / sy) for (x, y, z) in self.points]
 
         elif orientation == "CORONAL":
             sx, sy = spacing[0], spacing[2]
-            n = slc.buffer_slices["CORONAL"].index + 1
-            m = slc.current_mask.matrix[1:, n, 1:]
             plg_points = [(x / sx, z / sy) for (x, y, z) in self.points]
 
         elif orientation == "SAGITAL":
             sx, sy = spacing[1], spacing[2]
-            n = slc.buffer_slices["SAGITAL"].index + 1
-            m = slc.current_mask.matrix[1:, 1:, n]
-
             plg_points = [(y / sx, z / sy) for (x, y, z) in self.points]
 
         plg_tmp = Polygon(
@@ -2277,8 +2272,9 @@ class PolygonDensityMeasure(CanvasHandlerBase):
 
         print("mask sum", mask.sum())
 
-        if DEBUG_DENSITY:
+        if DEBUG_DENSITY and slc.current_mask is not None:
             try:
+                m = _get_debug_mask_slice(slc, orientation)
                 m[:] = 0
                 m[mask] = 254
                 slc.buffer_slices[self.orientation].discard_vtk_mask()
@@ -2311,10 +2307,9 @@ class PolygonDensityMeasure(CanvasHandlerBase):
             self._measurement.max = float(_max)
             self._measurement.std = float(_std)
             self._measurement.area = float(_area)
-            self._perimeter = float(_perimeter)
+            self._measurement.perimeter = float(_perimeter)
 
         self.set_density_values(_min, _max, _mean, _std, _area, _perimeter)
-        self.calc_area()
 
         self._need_calc = False
 
