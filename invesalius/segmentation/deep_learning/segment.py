@@ -1,7 +1,6 @@
 import itertools
 import multiprocessing
 import os
-import pathlib
 import tempfile
 import traceback
 from collections.abc import Generator
@@ -15,6 +14,7 @@ import invesalius.data.slice_ as slc
 from invesalius import inv_paths
 from invesalius.data import imagedata_utils
 from invesalius.net.utils import download_url_to_file
+from invesalius.project import write_image_nifti
 from invesalius.pubsub import pub as Publisher
 from invesalius.segmentation.deep_learning.fastsurfer_subpart.data_process import (
     read_classes_from_lut,
@@ -568,6 +568,7 @@ class SubpartSegmentProcess(SegmentProcess):
             window_level=window_level,
             patch_size=patch_size,
         )
+        self._image_spacing = tuple(slc.Slice().spacing)
         self.selected_mask_types = selected_mask_types or []
         fastsurfer_dir = Path(__file__).parent / "fastsurfer_subpart"
         self.lut_file = fastsurfer_dir / "LUT.tsv"
@@ -636,15 +637,6 @@ class SubpartSegmentProcess(SegmentProcess):
             mode="r",
         )
 
-        if self.apply_wwwl:
-            image = imagedata_utils.get_LUT_value(image, self.window_width, self.window_level)
-
-        temp_dir = tempfile.gettempdir()
-        temp_img_file = pathlib.Path(temp_dir) / "input_image.nii.gz"
-
-        img = nib.load(f"{temp_dir}/proj_image.nii.gz")
-        nib.save(img, str(temp_img_file))
-
         # get backend specific model paths
         model_paths = {
             plane: self.get_model_path(plane) for plane in ["axial", "coronal", "sagittal"]
@@ -653,6 +645,8 @@ class SubpartSegmentProcess(SegmentProcess):
         # create temporary directory for output
         with tempfile.TemporaryDirectory() as temp_output_dir:
             try:
+                temp_img_file = Path(temp_output_dir) / "input_image.nii.gz"
+                write_image_nifti(temp_img_file, image, self._image_spacing)
                 print("Starting subpart prediction pipeline...")
 
                 comm_array = np.memmap(

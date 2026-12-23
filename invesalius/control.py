@@ -1014,12 +1014,6 @@ class Controller:
         else:
             Publisher.sendMessage("Enable Go-to-Coord", status=False)
 
-        from pathlib import Path
-
-        outdir = tempfile.gettempdir()
-        img_file = Path(outdir) / "proj_image.nii.gz"
-        proj.export_project_to_nifti(img_file, save_masks=False)
-
         # End busy cursor only if it was started (not when using progress dialog)
         if end_busy_cursor:
             Publisher.sendMessage("End busy cursor")
