@@ -92,8 +92,19 @@ def test_absolute_first_member_stays_inside_destination(dirs):
     outside of the destination folder."""
     archive, dest, outside = dirs
     target_dir = outside / "created_by_attacker"
+    member_name = str(target_dir / "main.plist")
     with tarfile.open(archive, "w") as tar:
-        _add_file(tar, str(target_dir / "main.plist"), b"plist")
+        _add_file(tar, member_name, b"plist")
+
+    if os.path.splitdrive(member_name)[0]:
+        # On Windows the name is drive-qualified (e.g. "C:\\..."). Stripping a
+        # leading "/" can't make it relative, so the data filter rejects it.
+        with pytest.raises(tarfile.AbsolutePathError):
+            Extract(str(archive), str(dest))
+        assert not target_dir.exists()
+        assert os.listdir(outside) == []
+        assert os.listdir(dest) == []
+        return
 
     filelist = Extract(str(archive), str(dest))
 
