@@ -437,6 +437,9 @@ class Slice(metaclass=utils.Singleton):
                 except OSError:
                     pass
 
+        # Clearing the history also disables Undo and Redo in the menu and toolbar.
+        if self.current_mask is not None:
+            self.current_mask.clear_history()
         self.current_mask = None
 
         # Close and cleanup auxiliary matrices (if any)
