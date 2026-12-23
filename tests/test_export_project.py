@@ -15,7 +15,7 @@ from invesalius.session import Session
 # Importing app reads and rewrites the user's config file, and the values it loads
 # leak into the Session singleton used by other tests.
 with patch.object(Session, "ReadConfig", return_value=False):
-    from app import add_suffix, check_for_export
+    from app import add_suffix, check_for_export, parse_command_line, use_cmd_optargs
 
 
 def make_args(export_project: str) -> argparse.Namespace:
@@ -94,3 +94,29 @@ def test_check_for_export_fails_on_unknown_extension(
     assert "Unsupported export format" in output
     assert "Saved" not in output
     assert list(tmp_path.iterdir()) == []
+
+def test_missing_project_headless_export(tmp_path, capsys, monkeypatch):
+    missing_project = tmp_path / "missing.inv3"
+    output_file = tmp_path / "out.nii.gz"
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "app.py",
+            "--no-gui",
+            str(missing_project),
+            "--export-project",
+            str(output_file),
+        ],
+    )
+
+    args = parse_command_line()
+
+    with pytest.raises(SystemExit) as exc_info:
+        use_cmd_optargs(args)
+
+    assert exc_info.value.code == 1
+    error = capsys.readouterr().err
+    assert "Project file not found" in error
+    assert str(missing_project) in error
+    assert not output_file.exists()
