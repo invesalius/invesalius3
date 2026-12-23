@@ -444,7 +444,7 @@ class EFieldNavigation:
                     m_img_flip = fallback_m_img.copy()
                     m_img_flip[1, -1] = -m_img_flip[1, -1]
                     coord_tracts_queue.clear()
-                    coord_tracts_queue.put_nowait(m_img_flip)
+                    coord_tracts_queue.put_nowait((m_img_flip, fallback_m_img))
                 except queue.Full:
                     pass
             return
@@ -456,7 +456,8 @@ class EFieldNavigation:
         m_img = tr.compose_matrix(angles=np.radians(orientation), translate=self.position_max)
         try:
             coord_tracts_queue.clear()
-            coord_tracts_queue.put_nowait(m_img)
+            coil_pose = fallback_m_img if fallback_m_img is not None else m_img
+            coord_tracts_queue.put_nowait((m_img, coil_pose))
         except queue.Full:
             pass
 

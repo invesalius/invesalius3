@@ -1032,6 +1032,10 @@ PEEL_DEPTH = 10
 MAX_PEEL_DEPTH = 40
 SEED_OFFSET = 30
 SEED_RADIUS = 1.5
+# Initial stability thresholds in seconds, millimetres and degrees, pending tracker calibration.
+TRACT_STABILITY_TIME = 0.2
+TRACT_STABILITY_DISTANCE = 1.5
+TRACT_STABILITY_ANGLE = 3.0
 
 # Efield Visualization
 EFIELD_MAX_RANGE_SCALE = 0.90
