@@ -173,7 +173,6 @@ class TextPanel(wx.Panel):
         self.idserie_treeitem = {}
         self.treeitem_idpatient = {}
 
-        self.selected_items = None
         self.shift_pressed = False
 
         self.__init_gui()
@@ -217,7 +216,7 @@ class TextPanel(wx.Panel):
         key_code = evt.GetKeyCode()
 
         if key_code == wx.WXK_DELETE or key_code == wx.WXK_NUMPAD_DELETE:
-            for selected_item in self.selected_items:
+            for selected_item in self.tree.GetSelections():
                 if selected_item != self.tree.GetRootItem():
                     text_item = self.tree.GetItemText(selected_item)
 
@@ -260,11 +259,10 @@ class TextPanel(wx.Panel):
         Publisher.sendMessage("Load bitmap into import panel", data=data)
 
     def OnSelChanged(self, evt):
-        self.selected_items = self.tree.GetSelections()
-        item = self.selected_items[-1]
+        selected_items = self.tree.GetSelections()
 
-        if self._selected_by_user:
-            text_item = self.tree.GetItemText(item)
+        if selected_items and self._selected_by_user:
+            text_item = self.tree.GetItemText(selected_items[-1])
             index = bpr.BitmapData().GetIndexByPath(text_item)
             Publisher.sendMessage("Set bitmap in preview panel", pos=index)
 
