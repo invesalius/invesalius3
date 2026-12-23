@@ -527,8 +527,8 @@ class Mask:
         self._open_mask(path, tuple(shape))
 
     def OnFlipVolume(self, axis):
-        # Note: slice_.py's OnFlipVolume already zeros matrix[:] and clears
-        # history for all masks before this handler runs.  Here we only need
+        # Note: slice_.py's OnFlipVolume already flips or resets the matrix and
+        # clears history for all masks before this handler runs.  Here we only need
         # to update the VTK volume actor if a 3D mask preview is active.
         # (fix for issue #1402)
         if self.volume:
@@ -538,8 +538,8 @@ class Mask:
         self.modified()
 
     def OnSwapVolumeAxes(self, axes):
-        # Note: slice_.py's OnSwapVolumeAxes already zeros matrix[:] and clears
-        # history for all masks before this handler runs.  Here we only need
+        # Note: slice_.py's OnSwapVolumeAxes already swaps or resets the matrix and
+        # clears history for all masks before this handler runs.  Here we only need
         # to update the VTK volume actor if a 3D mask preview is active.
         # (fix for issue #1402 — same class of bug as flip)
         if self.volume:
