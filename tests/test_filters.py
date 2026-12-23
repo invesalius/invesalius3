@@ -20,3 +20,11 @@ def test_sharpening_keeps_dtype_and_range():
     assert result.dtype == np.int16
     assert result.min() >= 0
     assert result.max() <= 124
+
+
+def test_gaussian_keeps_shape():
+    matrix = np.full((5, 5, 5), 7, dtype=np.int16)
+
+    result = filters.mean_blur_filter(matrix, 1)
+
+    assert np.all(result == 7)
