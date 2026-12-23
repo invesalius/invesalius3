@@ -659,7 +659,7 @@ class SingleImagePreview(wx.Panel):
         self.slider.Refresh()
         self.slider.Update()
 
-    def ShowBlackSlice(self, pub_sub):
+    def ShowBlackSlice(self):
         n_array = numpy.zeros((100, 100))
 
         self.text_image_size.SetValue("")
