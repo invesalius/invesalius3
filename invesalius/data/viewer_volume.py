@@ -17,6 +17,7 @@
 #    detalhes.
 # --------------------------------------------------------------------------
 # from math import cos, sin
+import math
 import os
 import sys
 
@@ -24,6 +25,7 @@ import numpy as np
 import wx
 from imageio import imsave
 from vtk import vtkCommand
+from vtkmodules.vtkCommonCore import vtkMath
 
 # TODO: Check that these imports are not used -- vtkLookupTable, vtkMinimalStandardRandomSequence, vtkPoints, vtkUnsignedCharArray
 from vtkmodules.vtkFiltersCore import vtkCenterOfMass
@@ -213,6 +215,7 @@ class Viewer(wx.Panel):
         self.stored_camera_settings = None
 
         self.surface = None
+        self._surface_actors = []
         self.surface_geometry = SurfaceGeometry()
 
         # An object that can be used to create actors, such as lines, arrows, and spheres.
@@ -716,6 +719,10 @@ class Viewer(wx.Panel):
             except Exception:
                 pass
 
+        self._surface_actors.clear()
+        self.surface = None
+        self.surface_added = False
+
         if self.raycasting_volume:
             self.raycasting_volume = False
 
@@ -958,9 +965,111 @@ class Viewer(wx.Panel):
         new_state = self.interaction_style.RemoveState(style)
         self.SetInteractorStyle(new_state)
 
-    def ResetCamClippingRange(self):
-        self.ren.ResetCamera()
+    def _get_anatomical_bounds(self):
+        def merge_bounds(candidates):
+            valid = [
+                b
+                for b in candidates
+                if b is not None
+                and len(b) == 6
+                and all(math.isfinite(v) for v in b)
+                and vtkMath.AreBoundsInitialized(b)
+            ]
+            if not valid:
+                return None
+            return [
+                min(b[0] for b in valid),
+                max(b[1] for b in valid),
+                min(b[2] for b in valid),
+                max(b[3] for b in valid),
+                min(b[4] for b in valid),
+                max(b[5] for b in valid),
+            ]
+
+        # Check HasViewProp so stale actors left in surface_geometry are ignored.
+        surface_actors = []
+        seen = set()
+        for entry in self.surface_geometry.surfaces:
+            actor = entry["original"]["actor"]
+            if actor is not None and id(actor) not in seen and self.ren.HasViewProp(actor):
+                seen.add(id(actor))
+                surface_actors.append(actor)
+        for actor in self._surface_actors:
+            if actor is not None and id(actor) not in seen and self.ren.HasViewProp(actor):
+                seen.add(id(actor))
+                surface_actors.append(actor)
+
+        visible_bounds = [a.GetBounds() for a in surface_actors if a.GetVisibility()]
+
+        volumes = self.ren.GetVolumes()
+        volumes.InitTraversal()
+        volume = volumes.GetNextItem()
+        while volume:
+            if volume.GetVisibility():
+                visible_bounds.append(volume.GetBounds())
+            volume = volumes.GetNextItem()
+
+        if self.slice_plane is not None:
+            for plane in (
+                self.slice_plane.plane_x,
+                self.slice_plane.plane_y,
+                self.slice_plane.plane_z,
+            ):
+                if plane is None or not plane.GetEnabled() or plane.GetInput() is None:
+                    continue
+                algo = plane.GetPolyDataAlgorithm()
+                algo.Update()
+                visible_bounds.append(algo.GetOutput().GetBounds())
+
+        bounds = merge_bounds(visible_bounds)
+        if bounds is not None:
+            return bounds
+
+        fallback = [a.GetBounds() for a in surface_actors]
+        if not fallback and self.surface is not None and self.ren.HasViewProp(self.surface):
+            fallback.append(self.surface.GetBounds())
+        return merge_bounds(fallback)
+
+    def _ensure_parallel_camera_clearance(self):
+        cam = self.ren.GetActiveCamera()
+        if not cam.GetParallelProjection():
+            return
+
+        all_bounds = self.ren.ComputeVisiblePropBounds()
+        if not vtkMath.AreBoundsInitialized(all_bounds):
+            return
+
+        pos = np.asarray(cam.GetPosition(), dtype=float)
+        focal = np.asarray(cam.GetFocalPoint(), dtype=float)
+        direction = focal - pos
+        dist = float(np.linalg.norm(direction))
+        if dist < 1e-12:
+            return
+
+        # Pull back outside the scene bounding sphere so 360-degree orbits stay
+        # clear of VTK's internal near >= 0.01 * far clipping floor.
+        corners = np.array(
+            [(x, y, z) for x in all_bounds[0:2] for y in all_bounds[2:4] for z in all_bounds[4:6]],
+            dtype=float,
+        )
+        max_radius = float(np.linalg.norm(corners - focal, axis=1).max())
+        required_dist = max_radius + max(0.05 * (2.0 * max_radius), 50.0)
+        if dist < required_dist:
+            cam.SetPosition(*(focal - (direction / dist) * required_dist).tolist())
+
+    def ResetCamera(self):
+        bounds = self._get_anatomical_bounds()
+        if bounds is None:
+            self.ren.ResetCamera()
+            self.ren.ResetCameraClippingRange()
+            return
+
+        self.ren.ResetCamera(bounds)
+        self._ensure_parallel_camera_clearance()
         self.ren.ResetCameraClippingRange()
+
+    def ResetCamClippingRange(self):
+        self.ResetCamera()
 
     def SendActiveCamera(self):
         cam = self.ren.GetActiveCamera()
@@ -1041,6 +1150,9 @@ class Viewer(wx.Panel):
         ren.AddActor(actor)
 
         self.surface_added = True
+        if actor not in self._surface_actors:
+            self._surface_actors.append(actor)
+        self.surface = actor
 
         # make camera projection to parallel (do this early)
         self.ren.GetActiveCamera().ParallelProjectionOn()
@@ -1055,14 +1167,10 @@ class Viewer(wx.Panel):
         else:
             # Force actor to update its bounds before repositioning
             actor.Modified()
-            ren.ResetCamera()
-            ren.ResetCameraClippingRange()
+            self.ResetCamera()
             self.stored_camera_settings = self.GetCameraSettings()
         if not self.nav_status:
             self.UpdateRender()
-
-        # use the 3D surface actor for measurement calculations
-        self.surface = actor
 
         self.EnableRuler()
 
@@ -1076,6 +1184,10 @@ class Viewer(wx.Panel):
     def RemoveSurface(self, actor):
         # Remove the actor from the renderer.
         self.ren.RemoveActor(actor)
+        if actor in self._surface_actors:
+            self._surface_actors.remove(actor)
+        if self.surface is actor:
+            self.surface = self._surface_actors[-1] if self._surface_actors else None
         if not self.nav_status:
             self.UpdateRender()
 
@@ -1127,8 +1239,7 @@ class Viewer(wx.Panel):
         else:
             # Force volume to update its bounds before repositioning
             volume.Modified()
-            self.ren.ResetCamera()
-            self.ren.ResetCameraClippingRange()
+            self.ResetCamera()
             # Apply improved camera positioning for better fit-to-view
             self.RepositionCamera(const.VOL_FRONT)
         if not self.nav_status:
@@ -1188,63 +1299,27 @@ class Viewer(wx.Panel):
             # Viewport not ready yet, skip repositioning
             return
 
-        # Get all actors in the scene to compute combined bounds
-        actors = self.ren.GetActors()
-        volumes = self.ren.GetVolumes()
-
-        # Collect all bounds
-        all_bounds = []
-
-        actors.InitTraversal()
-        actor = actors.GetNextItem()
-        while actor:
-            # Force actor to compute bounds if needed
-            actor.Modified()
-            bounds = actor.GetBounds()
-            if bounds and len(bounds) == 6 and bounds[0] != bounds[1]:  # Valid bounds
-                all_bounds.append(bounds)
-            actor = actors.GetNextItem()
-
-        volumes.InitTraversal()
-        volume = volumes.GetNextItem()
-        while volume:
-            # Force volume to compute bounds if needed
-            volume.Modified()
-            bounds = volume.GetBounds()
-            if bounds and len(bounds) == 6 and bounds[0] != bounds[1]:  # Valid bounds
-                all_bounds.append(bounds)
-            volume = volumes.GetNextItem()
-
-        # If no valid bounds, nothing to reposition
-        if not all_bounds:
+        bounds = self._get_anatomical_bounds()
+        if bounds is None:
             return
 
-        # Compute combined bounding box
-        x_min = min(b[0] for b in all_bounds)
-        x_max = max(b[1] for b in all_bounds)
-        y_min = min(b[2] for b in all_bounds)
-        y_max = max(b[3] for b in all_bounds)
-        z_min = min(b[4] for b in all_bounds)
-        z_max = max(b[5] for b in all_bounds)
-
+        x_min, x_max, y_min, y_max, z_min, z_max = bounds
         x_size = x_max - x_min
         y_size = y_max - y_min
         z_size = z_max - z_min
 
         viewport_aspect = viewport_width / viewport_height
 
-        # Determine which dimensions are visible based on camera position
-        # This maps the 3D bounding box to the 2D viewport plane
         cam_pos = cam.GetPosition()
-
-        # Normalize camera position to determine primary viewing direction
-        import math
-
-        cam_dist = math.sqrt(cam_pos[0] ** 2 + cam_pos[1] ** 2 + cam_pos[2] ** 2)
-        if cam_dist == 0:
+        cam_focal = cam.GetFocalPoint()
+        dx = cam_pos[0] - cam_focal[0]
+        dy = cam_pos[1] - cam_focal[1]
+        dz = cam_pos[2] - cam_focal[2]
+        cam_dist = math.sqrt(dx**2 + dy**2 + dz**2)
+        if cam_dist < 1e-12:
             return
 
-        cam_dir = [cam_pos[0] / cam_dist, cam_pos[1] / cam_dist, cam_pos[2] / cam_dist]
+        cam_dir = [dx / cam_dist, dy / cam_dist, dz / cam_dist]
 
         # Determine visible dimensions based on dominant camera direction
         # For orthogonal views, use the two dimensions perpendicular to view direction
@@ -1414,8 +1489,7 @@ class Viewer(wx.Panel):
         cam.SetViewUp(xv, yv, zv)
         cam.SetPosition(xp, yp, zp)
 
-        self.ren.ResetCameraClippingRange()
-        self.ren.ResetCamera()
+        self.ResetCamera()
 
         # Apply improved camera positioning for better fit-to-view
         # Note: We need to ensure the render window is properly initialized

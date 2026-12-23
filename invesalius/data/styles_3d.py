@@ -49,8 +49,28 @@ if TYPE_CHECKING:
     from invesalius.data.viewer_volume import Viewer
 
 
+def _handle_char_event(style, viewer):
+    interactor = style.GetInteractor()
+    if interactor is None:
+        style.OnChar()
+        return
+
+    # wxVTKRenderWindowInteractor populates KeyCode with uppercase ASCII and KeySym=None.
+    key = (interactor.GetKeySym() or interactor.GetKeyCode() or "").lower()
+    if key == "r":
+        if viewer.IsTargetMode():
+            return
+        viewer.ResetCamera()
+        viewer.interactor.Render()
+        return
+
+    style.OnChar()
+
+
 class Base3DInteractorStyle(vtkInteractorStyleTrackballCamera):
     def __init__(self, viewer: "Viewer"):
+        self.viewer = viewer
+        self.nav_status = False
         self.right_pressed = False
         self.left_pressed = False
         self.middle_pressed = False
@@ -66,8 +86,12 @@ class Base3DInteractorStyle(vtkInteractorStyleTrackballCamera):
 
         self.AddObserver("MouseMoveEvent", self.OnStatusbarMouseMove)
         self.AddObserver("LeaveEvent", self.OnStatusbarLeave)
+        self.AddObserver("CharEvent", self.OnCharEvent)
 
         self.__bind_events()
+
+    def OnCharEvent(self, obj, evt):
+        _handle_char_event(self, self.viewer)
 
     def __bind_events(self):
         Publisher.subscribe(self.OnNavigationStatus, "Navigation status")
@@ -254,12 +278,8 @@ class DefaultInteractorStyle(Base3DInteractorStyle):
     def ResetCamera(self, evt):
         if self.nav_status:
             return
-        renderer = self.viewer.ren
-        interactor = self.viewer.interactor
-
-        renderer.ResetCamera()
-        renderer.ResetCameraClippingRange()
-        interactor.Render()
+        self.viewer.ResetCamera()
+        self.viewer.interactor.Render()
 
     def CleanUp(self):
         """Clean up the interactor style."""
@@ -316,12 +336,8 @@ class ZoomInteractorStyle(DefaultInteractorStyle):
         self.zoom_started = False
 
     def ResetCamera(self, evt):
-        renderer = self.viewer.ren
-        interactor = self.viewer.interactor
-
-        renderer.ResetCamera()
-        renderer.ResetCameraClippingRange()
-        interactor.Render()
+        self.viewer.ResetCamera()
+        self.viewer.interactor.Render()
 
 
 class ZoomSLInteractorStyle(vtkInteractorStyleRubberBandZoom):
@@ -332,8 +348,12 @@ class ZoomSLInteractorStyle(vtkInteractorStyleRubberBandZoom):
     def __init__(self, viewer):
         self.viewer = viewer
         self.viewer.interactor.Bind(wx.EVT_LEFT_DCLICK, self.ResetCamera)
+        self.AddObserver("CharEvent", self.OnCharEvent)
 
         self.state_code = const.STATE_ZOOM_SL
+
+    def OnCharEvent(self, obj, evt):
+        _handle_char_event(self, self.viewer)
 
     def SetUp(self):
         Publisher.sendMessage("Toggle toolbar item", _id=self.state_code, value=True)
@@ -343,12 +363,8 @@ class ZoomSLInteractorStyle(vtkInteractorStyleRubberBandZoom):
         Publisher.sendMessage("Toggle toolbar item", _id=self.state_code, value=False)
 
     def ResetCamera(self, evt):
-        renderer = self.viewer.ren
-        interactor = self.viewer.interactor
-
-        renderer.ResetCamera()
-        renderer.ResetCameraClippingRange()
-        interactor.Render()
+        self.viewer.ResetCamera()
+        self.viewer.interactor.Render()
 
 
 class PanMoveInteractorStyle(DefaultInteractorStyle):
@@ -388,7 +404,7 @@ class PanMoveInteractorStyle(DefaultInteractorStyle):
             obj.OnRightButtonDown()
 
     def OnUnspan(self, evt):
-        self.viewer.ren.ResetCamera()
+        self.viewer.ResetCamera()
         self.viewer.interactor.Render()
 
 
