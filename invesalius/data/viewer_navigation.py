@@ -40,9 +40,8 @@ from invesalius import inv_paths
 from invesalius.data.coordinates import coil_projection_ray
 from invesalius.data.navigation_scene import NavigationScene
 from invesalius.data.visualization.eeg_visualizer import EEGElectrodeVisualizer
-from invesalius.data.visualization.probe_visualizer import ProbeVisualizer
+from invesalius.data.visualization.probe_visualizer import ProbeGuidance, ProbeVisualizer
 from invesalius.data.visualization.vector_field_visualizer import VectorFieldVisualizer
-from invesalius.math_utils import inner1d
 from invesalius.navigation.eeg_electrodes import EEGElectrodeManager
 from invesalius.navigation.efield_navigation import EFieldNavigation
 from invesalius.pubsub import pub as Publisher
@@ -213,6 +212,7 @@ class NavigationView:
             self.time_series.Destroy()
             self.time_series = None
             self.view.Layout()
+        self.probe_guidance.dispose()
         self.probe_visualizer.dispose()
         self.eeg_visualizer.dispose()
         self.vector_field_visualizer.dispose()
@@ -343,11 +343,13 @@ class NavigationView:
             self._add_scene_renderer(scene.robot_force_visualizer.ren_force)
 
         self.probe_visualizer = ProbeVisualizer(self.ren)
+        self.probe_guidance = ProbeGuidance(self.ren)
         self.eeg_electrodes = EEGElectrodeManager()
         self.eeg_visualizer = EEGElectrodeVisualizer(
             self.ren, self.actor_factory, self.eeg_electrodes
         )
-        self.OnEEGRegistrationModeChanged(self.eeg_electrodes.registration_active)
+        if self.eeg_electrodes.registration_active:
+            self.OnEEGRegistrationModeChanged(True)
         for scene in self.scenes:
             self.probe_visualizer.add_renderer(scene.ren)
 
@@ -413,7 +415,7 @@ class NavigationView:
         Publisher.subscribe(self.OnRemoveSensorsID, "Remove sensors ID")
         Publisher.subscribe(self.OnNavigationStatus, "Navigation status")
         Publisher.subscribe(self.OnEEGRegistrationModeChanged, "EEG registration mode changed")
-        Publisher.subscribe(self.UpdateEEGCamera, "Update probe pose")
+        Publisher.subscribe(self.UpdateProbePose, "Update probe pose")
         Publisher.subscribe(self.UpdateArrowPose, "Update object arrow matrix")
         Publisher.subscribe(self.TrackObject, "Track object")
         Publisher.subscribe(self.SetTargetMode, "Set target mode")
@@ -841,11 +843,9 @@ class NavigationView:
         self.scene.tracts_status = vis_status[1]
 
         if self.nav_status:
-            self.scene.pTarget = self.CenterOfMass()
             self.efield.visualizer.RemoveEfieldVectorActor()
-
-        if not self.eeg_electrodes.registration_active:
-            self.scene.camera_show_object = None
+        else:
+            self.probe_guidance.hide()
         self._update_fps_visibility()
         if not self.nav_status:
             self.UpdateRender()
@@ -926,56 +926,33 @@ class NavigationView:
                 self.Refresh()
             scene.tracts_status = False
 
-    def SetVolumetricCamera(self, enabled, scene=None):
-        scene = scene or self.scene
-        scene.use_volumetric_camera = enabled
-        scene.camera_show_object = None
-
     def OnEEGRegistrationModeChanged(self, active):
-        self.SetVolumetricCamera(active)
-        if active:
-            self.scene.camera_show_object = True
+        probe = self.probe_visualizer
+        probe.require_tracking = active
+        if not active:
+            self.probe_guidance.hide()
+        probe.ShowProbe(active or probe.show_probe)
 
-    def UpdateEEGCamera(self, m_img, coord, probe_visible, head_visible):
-        if not (self.eeg_electrodes.registration_active and probe_visible and head_visible):
+    def UpdateProbePose(self, m_img, coord, probe_visible, head_visible):
+        position = self.probe_visualizer.UpdateProbePose(m_img, coord, probe_visible, head_visible)
+        if not self.eeg_electrodes.registration_active:
             return
-        position = np.asarray(coord[:3], dtype=float).copy()
-        position[1] *= -1
-        self.VolumetricCamera(position)
-
-    def VolumetricCamera(self, cam_focus, scene=None):
-        scene = scene or self.scene
-        # TODO: exclude dependency on initial focus
-        # cam_focus = np.array(bases.flip_x(position[:3]))
-        # cam_focus = np.array(bases.flip_x(position))
-        cam = scene.ren.GetActiveCamera()
-
-        if scene.initial_focus is None:
-            scene.initial_focus = np.array(cam.GetFocalPoint())
-
-        cam_pos0 = np.array(cam.GetPosition())
-        cam_focus0 = np.array(cam.GetFocalPoint())
-        v0 = cam_pos0 - cam_focus0
-        v0n = np.sqrt(inner1d(v0, v0))
-
-        if scene.camera_show_object is None:
-            scene.camera_show_object = scene.coil_visualizer.show_coil
-
-        if scene.camera_show_object:
-            v1 = np.array(
-                [
-                    cam_focus[0] - scene.pTarget[0],
-                    cam_focus[1] - scene.pTarget[1],
-                    cam_focus[2] - scene.pTarget[2],
-                ]
-            )
-        else:
-            v1 = cam_focus - scene.initial_focus
-
-        v1n = np.sqrt(inner1d(v1, v1))
-        if not v1n:
-            v1n = 1.0
-        cam_pos = (v1 / v1n) * v0n + cam_focus
-
-        cam.SetFocalPoint(cam_focus)
-        cam.SetPosition(cam_pos)
+        if position is None:
+            self.probe_guidance.hide()
+            return
+        geometry = self.eeg_electrodes.surface_geometry
+        surface = geometry.GetSmoothedScalpSurface(create=False)
+        if surface is None:
+            self.probe_guidance.hide()
+            return
+        try:
+            projected, normal = geometry.GetOuterPointOnScalp(position, create_surface=False)
+        except RuntimeError:
+            # An open mesh may have no intersection along the capture ray.
+            projected = normal = None
+        x, y = const.TEXT_POS_RIGHT_DOWN
+        cube = self.view.orientation_widget
+        if cube is not None and cube.GetEnabled():
+            y += 0.15  # Reserve the bottom 15% for the orientation cube.
+        self.probe_guidance.distance.SetPosition(x, y)
+        self.probe_guidance.update(position, surface["polydata"], projected, normal=normal)

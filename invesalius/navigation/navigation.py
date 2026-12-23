@@ -82,7 +82,7 @@ class NavigationHub(metaclass=Singleton):
             # Break when we have 2 robots
             if len(self.robots.robots_by_id) == 2:
                 break
-        self.eeg_electrodes = EEGElectrodeManager()
+        self.eeg_electrodes = self.navigation.eeg_electrodes
         self.markers = MarkersControl(navigation=self.navigation)
         self.mep_visualizer = MEPVisualizer()
         Publisher.sendMessage("Add navigation context to interactive shell")
@@ -378,6 +378,7 @@ class Navigation(metaclass=Singleton):
         self.coil_registrations = {}
         self.track_coil = False
         self.probe_only = False
+        self.eeg_electrodes = EEGElectrodeManager()
         self.main_coil = None  # Which coil to track with pointer
         self.m_change = None
         self.r_stylus = None
@@ -622,20 +623,8 @@ class Navigation(metaclass=Singleton):
             else:
                 up_trk = m_probe[:3, :3]
 
-            # up_trk: orientation 'stylus pointing up along head' in tracker space
-            # up_vtk: orientation 'stylus pointing up along head' in vtk space
-            up_vtk = tr.euler_matrix(*np.radians([90.0, 0.0, 0.0]), axes="rxyz")[:3, :3]
-
-            # Rotate 90 degrees around z-axis from trk system where stylus points in x-axis
-            # to vtk-system where stylus points in y-axis
-            R = tr.euler_matrix(*np.radians([0, 0, -90]), axes="rxyz")[:3, :3]
-
-            # Reflect/flip the orientation in the vtk x-axis
-            x_flip = np.eye(3)
-            x_flip[0] = -x_flip[0]
-
-            # Rotation from tracker to VTK coordinate system (apply x_flip to orient stylus with NIFTI file)
-            self.r_stylus = x_flip @ up_vtk @ np.linalg.inv(R @ up_trk @ np.linalg.inv(R))
+            recorded = dcr.STYLUS_AXES @ up_trk @ dcr.STYLUS_AXES.T
+            self.r_stylus = dcr.STYLUS_UP_VTK @ recorded.T
             # Save r_stylus to config file
             self.SaveConfig("r_stylus", self.r_stylus.tolist())
             return True
