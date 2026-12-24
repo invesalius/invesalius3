@@ -374,6 +374,7 @@ def non_gui_startup(args):
     _ = i18n.InstallLanguage(lang)
 
     from invesalius.control import Controller
+    from invesalius.reader.others_reader import VolumeSelectionRequired
 
     session = ses.Session()
     if not session.ReadConfig():
@@ -382,7 +383,11 @@ def non_gui_startup(args):
 
     _ = Controller(None)
 
-    use_cmd_optargs(args)
+    try:
+        use_cmd_optargs(args)
+    except VolumeSelectionRequired as error:
+        print(f"Error: {error}", file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 # ------------------------------------------------------------------
