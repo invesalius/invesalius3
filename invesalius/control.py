@@ -1381,7 +1381,7 @@ class Controller:
                     percentage = re_dialog.GetValue()
                     resolution_percentage = percentage / 100.0
                 else:
-                    return
+                    return None, None, None
 
             xyspacing = xyspacing[0] / resolution_percentage, xyspacing[1] / resolution_percentage
 
