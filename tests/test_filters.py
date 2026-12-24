@@ -22,7 +22,7 @@ def test_sharpening_keeps_dtype_and_range():
     assert result.max() <= 124
 
 
-def test_gaussian_keeps_shape():
+def test_mean_keeps_value():
     matrix = np.full((5, 5, 5), 7, dtype=np.int16)
 
     result = filters.mean_blur_filter(matrix, 1)
