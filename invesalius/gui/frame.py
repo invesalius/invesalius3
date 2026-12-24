@@ -1520,6 +1520,7 @@ class MenuBar(wx.MenuBar):
         sub(self.OnAddMask, "Add mask")
         sub(self.OnRemoveMasks, "Remove masks")
         sub(self.OnShowMask, "Show mask")
+        sub(self.OnCloseProject, "Close project data")
         sub(self.OnUpdateSliceInterpolation, "Update Slice Interpolation MenuBar")
         sub(self.OnUpdateNavigationMode, "Update Navigation Mode MenuBar")
 
@@ -1941,6 +1942,13 @@ class MenuBar(wx.MenuBar):
         self.mask_preview.Enable(value)
         self.mask_auto_reload.Enable(value)
         self.mask_preview_reload.Enable(value)
+
+    def OnCloseProject(self):
+        # These mask items are not in enable_items, they are only
+        # turned on by mask events, so reset them when the project closes.
+        self.num_masks = 0
+        self.bool_op_menu.Enable(False)
+        self.OnShowMask(index=None, value=False)
 
 
 # ------------------------------------------------------------------
