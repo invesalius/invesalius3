@@ -89,27 +89,27 @@ class DicomNet:
 
     # Async Wrappers
 
-    def RunCEcho(self, callback=None):
+    def RunCEcho(self, selected_index, callback=None):
         def _task():
             try:
                 result = self.__RunCEcho()
                 if callback:
-                    wx.CallAfter(callback, result, None)
+                    wx.CallAfter(callback, result, None, selected_index)
             except Exception as e:
                 if callback:
-                    wx.CallAfter(callback, None, str(e))
+                    wx.CallAfter(callback, None, str(e), selected_index)
 
         self._executor.submit(_task)
 
-    def RunCFind(self, callback=None):
+    def RunCFind(self, idx, callback=None):
         def _task():
             try:
                 result = self.__RunCFind()
                 if callback:
-                    wx.CallAfter(callback, result, None)
+                    wx.CallAfter(callback, result, None, idx)
             except Exception as e:
                 if callback:
-                    wx.CallAfter(callback, None, str(e))
+                    wx.CallAfter(callback, None, str(e), idx)
 
         self._executor.submit(_task)
 
