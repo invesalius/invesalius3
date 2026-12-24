@@ -16,7 +16,6 @@
 #    PARTICULAR. Consulte a Licenca Publica Geral GNU para obter mais
 #    detalhes.
 # --------------------------------------------------------------------------
-import imghdr
 import os
 import re
 import sys
@@ -25,6 +24,7 @@ import tempfile
 import numpy
 import wx
 from imageio import imread
+from PIL import Image
 from vtkmodules.util import numpy_support
 from vtkmodules.vtkCommonCore import vtkFileOutputWindow, vtkOutputWindow
 from vtkmodules.vtkCommonDataModel import vtkImageData
@@ -459,9 +459,10 @@ def VtkErrorToPy(obj, evt):
 def VerifyDataType(filepath):
     try:
         filepath = utils.decode(filepath, const.FS_ENCODE)
-        t = imghdr.what(filepath)
+        with Image.open(filepath) as img:
+            t = img.format
         if t:
-            return t
+            return t.lower()
         else:
             return False
     except OSError:
