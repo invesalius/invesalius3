@@ -437,7 +437,14 @@ class Slice(metaclass=utils.Singleton):
                 except OSError:
                     pass
 
+        if self.current_mask is not None:
+            # Clear the mask's edit history so the "Enable undo"/"Enable redo"
+            # messages are sent, disabling the Undo/Redo menu items and
+            # toolbar buttons. Otherwise they stay enabled after the project
+            # is closed and clicking them crashes, since current_mask is None.
+            self.current_mask.clear_history()
         self.current_mask = None
+        Publisher.sendMessage("Enable Go-to-Coord", status=False)
 
         # Close and cleanup auxiliary matrices (if any)
         if getattr(self, "aux_matrices", None):
@@ -2088,6 +2095,8 @@ class Slice(metaclass=utils.Singleton):
         Publisher.sendMessage("Reload actual slice")
 
     def __undo_edition(self):
+        if self.current_mask is None:
+            return
         buffer_slices = self.buffer_slices
         actual_slices = {
             "AXIAL": buffer_slices["AXIAL"].index,
@@ -2102,6 +2111,8 @@ class Slice(metaclass=utils.Singleton):
         Publisher.sendMessage("Reload actual slice")
 
     def __redo_edition(self):
+        if self.current_mask is None:
+            return
         buffer_slices = self.buffer_slices
         actual_slices = {
             "AXIAL": buffer_slices["AXIAL"].index,
