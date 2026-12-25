@@ -137,10 +137,12 @@ def new_name_by_pattern(pattern: str) -> str:
     from invesalius.project import Project
 
     proj = Project()
-    mask_dict = proj.mask_dict
-    names_list = [i.name for i in mask_dict.values() if i.name.startswith(pattern + "_")]
-    count = len(names_list) + 1
-    return f"{pattern}_{count}"
+    names = [item.name for item in proj.mask_dict.values()]
+    names += [item.name for item in proj.surface_dict.values()]
+    # Use the highest number in use + 1, so the name is new even after deleting items
+    name_re = re.compile(rf"{re.escape(pattern)}_(\d+)")
+    numbers = [int(m.group(1)) for name in names if (m := name_re.fullmatch(name))]
+    return f"{pattern}_{max(numbers, default=0) + 1}"
 
 
 def VerifyInvalidPListCharacter(text: str) -> bool:
