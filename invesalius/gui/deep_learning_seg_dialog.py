@@ -60,7 +60,7 @@ class DeepLearningSegmenterDialog(wx.Dialog):
         backends = []
         if HAS_TORCH and has_torch:
             backends.append("Pytorch")
-        if HAS_TORCH and has_tinygrad:
+        if HAS_TINYGRAD and has_tinygrad:
             backends.append("Tinygrad")
         self.segmenter = segmenter
 
