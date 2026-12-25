@@ -16,10 +16,6 @@ from invesalius import inv_paths
 from invesalius.data import imagedata_utils
 from invesalius.net.utils import download_url_to_file
 from invesalius.pubsub import pub as Publisher
-from invesalius.segmentation.deep_learning.fastsurfer_subpart.data_process import (
-    read_classes_from_lut,
-)
-from invesalius.segmentation.deep_learning.fastsurfer_subpart.pipeline import run_pipeline
 from invesalius.utils import new_name_by_pattern
 
 from . import utils
@@ -682,6 +678,12 @@ class SubpartSegmentProcess(SegmentProcess):
                     "backend": self.backend.lower(),
                     "progress_callback": progress_callback,
                 }
+                # Imported here, not at module level: fastsurfer_subpart imports
+                # torch, and InVesalius must start without it (#1567).
+                from invesalius.segmentation.deep_learning.fastsurfer_subpart.pipeline import (
+                    run_pipeline,
+                )
+
                 return_code = run_pipeline(**args)
 
                 if return_code != 0:
@@ -756,6 +758,10 @@ class SubpartSegmentProcess(SegmentProcess):
             mask.matrix[1:, 1:, 1:] = (seg > 0).astype(np.uint8) * 255
             mask.modified(True)
             return
+
+        from invesalius.segmentation.deep_learning.fastsurfer_subpart.data_process import (
+            read_classes_from_lut,
+        )
 
         lut = read_classes_from_lut(self.lut_file).to_dict("records")
         all_names = {str(rec["LabelName"]) for rec in lut}
