@@ -110,10 +110,7 @@ class Project(metaclass=Singleton):
         # Allow insertion of new surface quality modes
 
     def Close(self) -> None:
-        for name in self.__dict__:
-            attr = getattr(self, name)
-            del attr
-
+        self.__dict__.clear()
         self.__init__()
 
     def AddMask(self, mask: "Mask") -> int:
