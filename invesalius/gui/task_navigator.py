@@ -63,6 +63,7 @@ from invesalius.data.markers.marker import Marker, MarkerType
 from invesalius.data.markers.surface_geometry import SurfaceGeometry
 from invesalius.data.visualization.surface_painting_visualizer import SurfacePainting
 from invesalius.gui import deep_learning_seg_dialog
+from invesalius.gui.utils import call_after_once, handle_select_all
 from invesalius.gui.widgets.fiducial_buttons import OrderedFiducialButtons
 from invesalius.i18n import tr as _
 from invesalius.navigation.fiducial_sides import EarCheck, check_image_ears
@@ -3251,8 +3252,8 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
             marker_list_ctrl.SetColumnWidth(const.Z_COLUMN, 45)
 
         marker_list_ctrl.Bind(wx.EVT_LIST_ITEM_RIGHT_CLICK, self.OnMouseRightDown)
-        marker_list_ctrl.Bind(wx.EVT_LIST_ITEM_SELECTED, self.OnMarkerFocused)
-        marker_list_ctrl.Bind(wx.EVT_LIST_ITEM_DESELECTED, self.OnMarkerUnfocused)
+        marker_list_ctrl.Bind(wx.EVT_LIST_ITEM_SELECTED, self._on_marker_selection)
+        marker_list_ctrl.Bind(wx.EVT_LIST_ITEM_DESELECTED, self._on_marker_selection)
         marker_list_ctrl.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self.SetCameraToFocusOnMarker)
         marker_list_ctrl.Bind(wx.EVT_CHAR_HOOK, self.OnMarkerListKeyDown)
 
@@ -3869,14 +3870,6 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
                     current_marker_idx, 0, wx.LIST_STATE_SELECTED | wx.LIST_STATE_FOCUSED
                 )
 
-                # Trigger EVT_LIST_ITEM_DESELECTED event manually for the old item.
-                event_deselect = wx.ListEvent(
-                    wx.EVT_LIST_ITEM_DESELECTED.typeId, self.marker_list_ctrl.GetId()
-                )
-                event_deselect.SetIndex(current_marker_idx)
-                event_deselect.SetEventObject(self.marker_list_ctrl)
-                self.marker_list_ctrl.GetEventHandler().ProcessEvent(event_deselect)
-
         # Select the item.
         self.marker_list_ctrl.SetItemState(idx, wx.LIST_STATE_SELECTED, wx.LIST_STATE_SELECTED)
 
@@ -3884,11 +3877,8 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
         self.marker_list_ctrl.SetItemState(idx, wx.LIST_STATE_FOCUSED, wx.LIST_STATE_FOCUSED)
         self.marker_list_ctrl.EnsureVisible(idx)
 
-        # Trigger EVT_LIST_ITEM_SELECTED event manually.
-        event = wx.ListEvent(wx.EVT_LIST_ITEM_SELECTED.typeId, self.marker_list_ctrl.GetId())
-        event.SetIndex(idx)
-        event.SetEventObject(self.marker_list_ctrl)
-        self.marker_list_ctrl.GetEventHandler().ProcessEvent(event)
+        # Programmatic callers may use the focused marker immediately.
+        self.OnMarkerFocused()
 
     def populate_sub_list(self, sub_items_list):
         """Populate the sub list"""
@@ -3941,31 +3931,33 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
         if self.brain_targets_list_ctrl.Hide():
             Publisher.sendMessage("Update navigation panel")
 
-    # Called when a marker on the list gets the focus by the user left-clicking on it.
-    def OnMarkerFocused(self, evt):
-        idx = self.marker_list_ctrl.GetFocusedItem()
+    def _on_marker_selection(self, evt):
+        evt.Skip()
+        self._apply_marker_selection()
 
-        # Selection of more than 1 marker not supported by MarkerTransformator
-        if idx == -1:
+    @call_after_once
+    def _apply_marker_selection(self):
+        ctrl = self.marker_list_ctrl
+        idx = ctrl.GetFocusedItem()
+        if idx == wx.NOT_FOUND or not ctrl.IsSelected(idx):
+            idx = ctrl.GetFirstSelected()
+        if idx == wx.NOT_FOUND:
+            self.markers.DeselectMarker()
+            if self.currently_focused_marker is not None:
+                Publisher.sendMessage("Unhighlight marker")
+                self.__restore_default_marker_view()
             return
+        if self.__get_marker(idx) is not self.currently_focused_marker:
+            self.OnMarkerFocused(idx=idx)
 
+    def OnMarkerFocused(self, evt=None, idx=None):
+        if idx is None:
+            idx = self.marker_list_ctrl.GetFocusedItem()
+        if idx == wx.NOT_FOUND:
+            return
         marker_id = self.__get_marker_id(idx)
-        marker = self.__get_marker(idx)
+        marker = self.markers.list[marker_id]
 
-        # XXX: There seems to be a bug in WxPython when selecting multiple items on the list using,
-        #   e.g., shift and page-up/page-down keys. The bug is that the EVT_LIST_ITEM_SELECTED event
-        #   is triggered repeatedly for the same item (the one that was first selected). This is a
-        #   workaround to prevent the event from being triggered repeatedly for the same item.
-        # TODO: check here!!
-        # if self.currently_focused_marker is not None and marker == self.currently_focused_marker:
-        #     return
-
-        # When selecting multiple markers, e.g., by pressing ctrl while clicking on the markers, EVT_LIST_ITEM_SELECTED
-        # event is triggered for each selected item, without triggering EVT_LIST_ITEM_DESELECTED event for the previously
-        # selected item. By unhighlighting the previously focused marker here, we ensure that only one marker is highlighted
-        # at a time.
-        #
-        # TODO: Support multiple highlighted markers at the same time.
         if self.currently_focused_marker is not None:
             # Unhighlight the previously focused marker in the viewer volume.
             Publisher.sendMessage("Unhighlight marker")
@@ -3985,12 +3977,6 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
             self.brain_targets_list_ctrl.DeleteAllItems()
         if self.brain_targets_list_ctrl.Show(bool(marker.brain_target_list)):
             Publisher.sendMessage("Update navigation panel")
-
-    # Called when a marker on the list loses the focus by the user left-clicking on another marker.
-    #
-    # Note: This is called also when re-clicking on the same marker that is already focused.
-    def OnMarkerUnfocused(self, evt):
-        self.markers.DeselectMarker()
 
     def SetCameraToFocusOnMarker(self, evt):
         idx = self.marker_list_ctrl.GetFocusedItem()
@@ -4257,8 +4243,7 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
             # Handle Ctrl+D for duplication
             self.OnMenuDuplicateMarker(None)
 
-        # Always skip the event to allow other handlers (like menu accelerators) to process it
-        evt.Skip()
+        handle_select_all(evt)
 
     def OnMenuDuplicateMarker(self, evt):
         marker_idx = self.marker_list_ctrl.GetFocusedItem()
@@ -4827,12 +4812,8 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
 
         if key_code == wx.WXK_DELETE or key_code == wx.WXK_BACK:
             self.OnDeleteSelectedBrainTarget(evt)
-        elif key_code in (ord("A"), ord("a")) and (evt.ControlDown() or evt.CmdDown()):
-            # Select all items in the brain targets list.
-            for i in range(self.brain_targets_list_ctrl.GetItemCount()):
-                self.brain_targets_list_ctrl.Select(i)
         else:
-            evt.Skip()
+            handle_select_all(evt)
 
     def GetNextMarkerLabel(self):
         return self.markers.GetNextMarkerLabel()
