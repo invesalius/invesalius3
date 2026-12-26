@@ -1,5 +1,8 @@
 """Coordinate conversion round-trip between world and InVesalius space."""
 
+import os
+import tempfile
+
 import numpy as np
 import pytest
 
@@ -55,3 +58,43 @@ def test_world_conversion_needs_a_loaded_matrix(monkeypatch):
         None,
         None,
     )
+
+
+@pytest.mark.parametrize(
+    "orientation, expected_shape, slice_axis",
+    [
+        ("AXIAL", (1, 6, 8), 0),
+        ("CORONAL", (6, 1, 8), 1),
+        ("SAGITTAL", (6, 8, 1), 2),
+    ],
+)
+def test_dcm2memmap_rectangular_slice(
+    monkeypatch, tmp_path, orientation, expected_shape, slice_axis
+):
+    data = np.arange(48, dtype=np.int16).reshape(6, 8)
+
+    fd, filename = tempfile.mkstemp(dir=tmp_path)
+
+    with monkeypatch.context() as m:
+        m.setattr(
+            imagedata_utils,
+            "read_dcm_slice_as_np2",
+            lambda *args: data,
+        )
+        m.setattr(
+            imagedata_utils.tempfile,
+            "mkstemp",
+            lambda: (fd, filename),
+        )
+
+        try:
+            matrix, scalar_range, _ = imagedata_utils.dcm2memmap(
+                ["dummy.dcm"], (8, 6), orientation, 1.0
+            )
+        except ValueError:
+            os.close(fd)
+            raise
+
+    assert matrix.shape == expected_shape
+    np.testing.assert_array_equal(np.take(matrix, 0, axis=slice_axis), data[::-1])
+    assert scalar_range == (0, 47)
