@@ -16,6 +16,8 @@ import wx
 import wx.lib.agw.customtreectrl as CT
 
 import invesalius.data.slice_ as slc
+import invesalius.data.voxel_orientation as voxel_orientation
+import invesalius.project as prj
 from invesalius.gui import dialogs
 from invesalius.gui.deep_learning_seg_dialog import (
     HAS_TINYGRAD,
@@ -382,6 +384,7 @@ class TotalSegmenterDialog(DeepLearningSegmenterDialog):
                 spacing,
                 selected_class_ids=selected,
                 selected_class_names=selected_names,
+                axcodes=voxel_orientation.of_project(prj.Project()),
             )
             self.ps.start()
         except (multiprocessing.ProcessError, OSError, ValueError) as err:

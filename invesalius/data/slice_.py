@@ -41,6 +41,7 @@ import invesalius.constants as const
 import invesalius.data.converters as converters
 import invesalius.data.filters as filters
 import invesalius.data.imagedata_utils as iu
+import invesalius.data.voxel_orientation as voxel_orientation
 import invesalius.session as ses
 import invesalius.style as st
 import invesalius.utils as utils
@@ -2028,6 +2029,9 @@ class Slice(metaclass=utils.Singleton):
         proj = Project()
         new_shape = self.matrix.shape
 
+        if proj.matrix_axcodes is not None:
+            proj.matrix_axcodes = voxel_orientation.rotate(proj.matrix_axcodes, M[:3, :3])
+
         # Update image_versions to point to the reoriented matrix
         if proj.image_versions:
             current_label = getattr(self, "current_image_label", "original")
@@ -2146,6 +2150,9 @@ class Slice(metaclass=utils.Singleton):
                 if hasattr(mat, "flush"):
                     mat.flush()
 
+        if proj.matrix_axcodes is not None:
+            proj.matrix_axcodes = voxel_orientation.flip(proj.matrix_axcodes, axis)
+
         # Invalidate every mask so all slices are re-evaluated against the
         # flipped image on next access.  Without this, do_threshold_to_all_slices
         # (called by CreateSurfaceFromIndex) pre-marks coronal/sagittal sentinel
@@ -2248,6 +2255,9 @@ class Slice(metaclass=utils.Singleton):
         proj.original_orientation = mapping.get(
             proj.original_orientation, proj.original_orientation
         )
+
+        if proj.matrix_axcodes is not None:
+            proj.matrix_axcodes = voxel_orientation.swap(proj.matrix_axcodes, axis0, axis1)
 
         # Invalidate every mask so all slices are re-evaluated against the
         # swapped image on next access.  After a swap the image shape changes

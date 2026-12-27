@@ -25,6 +25,7 @@ import time
 import numpy as np
 
 import invesalius.data.slice_ as slc
+import invesalius.data.voxel_orientation as voxel_orientation
 from invesalius.i18n import tr as _
 from invesalius.segmentation.deep_learning.segment import SegmentProcess
 from invesalius.utils import new_name_by_pattern
@@ -44,10 +45,14 @@ class TotalSegProcess(SegmentProcess):
         image_spacing,
         selected_class_ids=None,
         selected_class_names=None,
+        *,
+        axcodes,
     ):
         super().__init__(image, create_new_mask, backend, device_id, use_gpu)
         self.task = task
         self.image_spacing = tuple(image_spacing)
+        # Anatomical direction of the image axes, see data/voxel_orientation.py
+        self.axcodes = axcodes
         self.selected_class_ids = selected_class_ids
         self.selected_class_names = selected_class_names or {}
         self.masks_created = 0
@@ -131,12 +136,17 @@ class TotalSegProcess(SegmentProcess):
         comm_array[0] = 0.0
 
         # InVesalius matrix is ZYX, spacing is XYZ. Inference wants ZYX for both.
-        # Flip X to match model's RAS+ training orientation (InVesalius stores
-        # DICOM in a LEFT-increasing convention; RAS+ is RIGHT-increasing).
-        # Without this, kidney_left / kidney_right and all lateralized classes
-        # end up on the wrong anatomical side. Un-flip after merge.
-        volume_zyx = np.ascontiguousarray(image[:, :, ::-1], dtype=np.float32)
-        spacing_zyx = np.array(self.image_spacing[::-1], dtype=np.float32)
+        # The models were trained in RAS+, and the orientation of the matrix depends on
+        # how the image was imported. Without this, kidney_left / kidney_right and all
+        # lateralized classes end up on the wrong anatomical side. Undone after merge.
+        ras = voxel_orientation.RAS_ZYX_AXCODES
+        volume_zyx = np.ascontiguousarray(
+            voxel_orientation.reorient(image, self.axcodes, ras), dtype=np.float32
+        )
+        spacing_zyx = np.array(
+            voxel_orientation.reorient_spacing(self.image_spacing[::-1], self.axcodes, ras),
+            dtype=np.float32,
+        )
 
         preds = {}
         print(
@@ -202,8 +212,8 @@ class TotalSegProcess(SegmentProcess):
         else:
             unified = preds[parts[0]]
 
-        # Reverse the X-flip we did before inference so masks land in InVesalius coords.
-        unified = np.ascontiguousarray(unified[:, :, ::-1])
+        # Back to the orientation of the matrix so masks land in InVesalius coords.
+        unified = np.ascontiguousarray(voxel_orientation.reorient(unified, ras, self.axcodes))
 
         self._set_status(_("Writing result"))
 

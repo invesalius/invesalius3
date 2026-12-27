@@ -32,6 +32,7 @@ from vtkmodules.vtkCommonCore import vtkFileOutputWindow, vtkOutputWindow
 
 import invesalius
 import invesalius.constants as const
+import invesalius.data.voxel_orientation as voxel_orientation
 import invesalius.utils as utils
 from invesalius import inv_paths
 from invesalius.i18n import tr as _
@@ -67,6 +68,8 @@ class Project(metaclass=Singleton):
         self.level = ""
         self.affine = ""
         self.patient_orientation = None
+        # Anatomical direction of the matrix axes, None if unknown. See data/voxel_orientation.py
+        self.matrix_axcodes = None
 
         # Masks (vtkImageData)
         self.mask_dict = TwoWaysDictionary()
@@ -320,6 +323,8 @@ class Project(metaclass=Singleton):
             )
         if self.patient_orientation is not None:
             project["patient_orientation"] = self.patient_orientation
+        if self.matrix_axcodes is not None:
+            project["matrix_axcodes"] = self.matrix_axcodes
 
         # Add active_image_version if it exists
         current_label = getattr(slice_.Slice(), "current_image_label", None)
@@ -503,6 +508,8 @@ class Project(metaclass=Singleton):
             self.affine = project["affine"]
 
         self.patient_orientation = project.get("patient_orientation", None)
+        axcodes = project.get("matrix_axcodes", None)
+        self.matrix_axcodes = axcodes if voxel_orientation.is_valid(axcodes) else None
 
         try:
             self.image_fiducials = np.asarray(project["image_fiducials"])
