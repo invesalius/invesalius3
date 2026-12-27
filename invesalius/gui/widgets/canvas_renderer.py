@@ -1433,8 +1433,9 @@ class Ellipse(CanvasHandlerBase):
     def on_mouse_move(self, evt: CanvasEvent) -> None:
         if evt.root_event_obj is self:
             self.on_mouse_move2(evt)
-        else:
+        elif evt.root_event_obj is self.handler_1:
             self.move_p1(evt)
+        elif evt.root_event_obj is self.handler_2:
             self.move_p2(evt)
 
     def move_p1(self, evt: CanvasEvent) -> None:
