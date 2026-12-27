@@ -865,8 +865,8 @@ IMPORTS_PAGE = 0
 HEAD_PAGE = 1
 IMAGE_PAGE = 2
 TRACKER_PAGE = 3
-REFINE_PAGE = 4
-STYLUS_PAGE = 5
+STYLUS_PAGE = 4
+REFINE_PAGE = 5
 STIMULATOR_PAGE = 6
 
 # ------------ Navigation defaults -------------------

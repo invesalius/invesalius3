@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
+from scipy.spatial.distance import pdist
 from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkFiltersSources import vtkSphereSource
 from vtkmodules.vtkRenderingCore import vtkRenderer
@@ -52,6 +53,8 @@ def dialog(monkeypatch):
     d.actors_transformed_points = []
     d.icp_mode = 2
     d.ren = vtkRenderer()
+    d.r_stylus = None
+    d.probe_actor = dialogs.ProbeVisualizer.create_actor()
     d._surface_locators = {}
     d.landmarks = np.array([[-80.0, 0.0, 0.0], [80.0, 0.0, 0.0], [0.0, -90.0, 0.0]])
     sphere = vtkSphereSource()
@@ -70,6 +73,55 @@ def dialog(monkeypatch):
     monkeypatch.setattr(dialogs.wx, "CallAfter", lambda fn, *args: fn(*args))
     monkeypatch.setattr(dialogs.wx, "MessageBox", Mock())
     return d
+
+
+@pytest.mark.parametrize("radius", [45, 80])
+def test_suggested_rings_fit_each_region_without_overlap(dialog, radius):
+    d = dialog
+    d.landmarks *= radius / 80
+    vtk_to_numpy(d.filtered.GetPoints().GetData())[:] *= radius / 80
+    d.filtered.GetPoints().Modified()
+    d._select_surface(0)
+    labels, centers, _ = zip(*d.overlay.targets)
+    counts = np.bincount(labels, minlength=dialogs.sampling.OTHER)
+    if radius == 80:
+        np.testing.assert_array_equal(counts, dialogs.sampling.GOALS)
+    else:
+        assert np.any(counts < dialogs.sampling.GOALS)
+        assert np.all(counts <= dialogs.sampling.GOALS)
+    assert d.obj_actor.GetMapper().GetScalarVisibility()
+    outer_radius = 0
+    for label, center, ring in d.overlay.targets:
+        assert d.ren.HasViewProp(ring) and ring.GetVisibility()
+        ring.GetMapper().Update()
+        points = vtk_to_numpy(ring.GetMapper().GetInput().GetPoints().GetData())
+        assert np.all(d.overlay.regions.classify(points) == label)
+        outer_radius = max(outer_radius, np.linalg.norm(points - center, axis=1).max())
+    assert pdist(centers).min() > 2 * outer_radius
+
+
+def test_suggested_rings_follow_samples_inliers_reset_and_freehand(dialog):
+    d = dialog
+    d._select_surface(0)
+    region, center, ring = d.overlay.targets[0]
+    d.GetCurrentCoord.return_value = center * 1.1
+    d.CreatePoint()
+    assert d.region_ids == [region] and not ring.GetVisibility()
+    assert all(other.GetVisibility() for _, _, other in d.overlay.targets[1:])
+    d._update_regions(np.array([False]))
+    assert ring.GetVisibility()
+    d._invalidate_fit()
+    assert not ring.GetVisibility()
+    d.OnResetPoints(None)
+    assert d.ren.HasViewProp(ring) and ring.GetVisibility()
+    d.guided.SetValue(False)
+    d._toggle_guidance(None)
+    assert not any(actor.GetVisibility() for _, _, actor in d.overlay.targets)
+    d.guided.SetValue(True)
+    d._toggle_guidance(None)
+    assert ring.GetVisibility()
+    d._prepare_regions([0, 0, 80])
+    assert not d.ren.HasViewProp(ring)
 
 
 def test_guidance_uses_prepared_mesh_and_resets_on_reselect(dialog):
@@ -175,6 +227,27 @@ def test_master_icp_and_check_point_do_not_add_samples(dialog):
     assert not d.check_distances
     assert not d.region_ids and d.m_icp is None
     assert d.obj_actor.GetMapper().GetScalarVisibility()
+
+
+def test_live_probe_follows_tip_without_collecting_points(dialog):
+    d = dialog
+    d._select_surface(0)
+    d.IsShownOnScreen = Mock(return_value=True)
+    d.tracker = Mock()
+    d.m_change = np.eye(4)
+    d.ref_mode_id = 0
+    read = d.tracker.TrackerCoordinates.GetCoordinates
+    raw = np.array([[10.0, 80.0, 5.0, 0.0, 0.0, 0.0]])
+    read.return_value = raw, [True]
+    d._update_probe(None)
+    assert d.probe_actor.GetVisibility()
+    tip = d.probe_actor.GetUserMatrix().MultiplyPoint((0, 0, 0, 1))[:3]
+    np.testing.assert_allclose(tip, [10, -80, -5])
+    np.testing.assert_allclose(d.ren.GetActiveCamera().GetFocalPoint(), tip)
+    read.return_value = raw, [False]
+    d._update_probe(None)
+    assert not d.probe_actor.GetVisibility()
+    assert not d.point_coord and not d.region_ids
 
 
 def test_tracker_requires_reference_only_in_dynamic_mode(dialog):

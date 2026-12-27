@@ -30,6 +30,9 @@ import numpy as np
 from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 from vtkmodules.vtkCommonCore import vtkLookupTable
 from vtkmodules.vtkCommonDataModel import vtkPolyData
+from vtkmodules.vtkFiltersCore import vtkTubeFilter
+from vtkmodules.vtkFiltersSources import vtkRegularPolygonSource
+from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper
 
 from invesalius.navigation.fiducial_sides import scanner_basis
 
@@ -40,6 +43,9 @@ OTHER = len(GOALS)
 PALETTE = ((0.82, 0.37, 0.35), (0.95, 0.73, 0.23), (0.26, 0.68, 0.46))
 NEUTRAL = (0.62, 0.65, 0.69)
 NEXT = (0.13, 0.79, 0.94)
+TARGET_RADIUS = 6.0  # mm
+STROKE_RADIUS = 0.7
+PROJECTION_MARGIN = 1.0
 
 
 @dataclass(frozen=True)
@@ -127,6 +133,40 @@ class HeadRegions:
         return labels
 
 
+def _target_ring(center, region, regions, closest):
+    circle = vtkRegularPolygonSource()
+    circle.GeneratePolygonOff()
+    circle.SetNumberOfSides(40)
+    circle.SetRadius(TARGET_RADIUS)
+    circle.SetCenter(center)
+    circle.SetNormal(center - regions.origin)
+    circle.Update()
+    line = circle.GetOutput()
+    points = vtk_to_numpy(line.GetPoints().GetData())
+    # Follow the scalp curvature without bridging holes or crossing a region boundary.
+    projected = np.array([closest(p)[0] for p in points])
+    radii = np.linalg.norm(projected - center, axis=1)
+    if (
+        np.any(abs(radii - TARGET_RADIUS) > PROJECTION_MARGIN)
+        or np.any(np.linalg.norm(projected - points, axis=1) > TARGET_RADIUS / 2)
+        or np.any(regions.classify(projected) != region)
+    ):
+        return None
+    points[:] = projected
+    line.GetPoints().Modified()
+    tube = vtkTubeFilter()
+    tube.SetInputData(line)
+    tube.SetRadius(STROKE_RADIUS)
+    tube.SetNumberOfSides(8)
+    mapper = vtkPolyDataMapper()
+    mapper.SetInputConnection(tube.GetOutputPort())
+    actor = vtkActor()
+    actor.SetMapper(mapper)
+    actor.PickableOff()
+    actor.GetProperty().LightingOff()
+    return actor
+
+
 class RegionOverlay:
     """Keep the project mesh and its existing scalars untouched."""
 
@@ -145,6 +185,46 @@ class RegionOverlay:
         self.table.SetNumberOfTableValues(OTHER + 1)
         self.table.SetTableRange(0, OTHER)
         self.table.Build()
+        self.targets = []
+
+    def build_targets(self, closest):
+        """Spread suggestions within each region, reserving space across all regions."""
+        points = vtk_to_numpy(self.mesh.GetPoints().GetData())
+        # Keep one real surface vertex per voxel on dense scans.
+        _, indices = np.unique(np.floor(points / 4), axis=0, return_index=True)
+        candidates = points[indices]
+        labels = vtk_to_numpy(self.mesh.GetPointData().GetScalars())[indices]
+        for axis in self.regions.axes.T:
+            for sign in (-1, 1):
+                nearby = self.regions.classify(candidates + sign * 2 * TARGET_RADIUS * axis)
+                labels[nearby != labels] = OTHER
+
+        self.targets.clear()
+        spacing = np.full(len(candidates), np.inf)
+        diameter = 2 * (TARGET_RADIUS + PROJECTION_MARGIN + STROKE_RADIUS)
+        for region, goal in enumerate(GOALS):
+            ids = np.flatnonzero(labels == region)
+            if not len(ids):
+                continue
+            centroid = candidates[ids].mean(axis=0)
+            count = 0
+            while count < goal:
+                ids = ids[spacing[ids] > diameter]
+                if not len(ids):
+                    break
+                if count:
+                    index = ids[spacing[ids].argmax()]
+                else:
+                    index = ids[np.linalg.norm(candidates[ids] - centroid, axis=1).argmin()]
+                center = candidates[index]
+                ring = _target_ring(center, region, self.regions, closest)
+                distances = np.linalg.norm(candidates - center, axis=1)
+                if ring is None:
+                    spacing[distances < TARGET_RADIUS] = 0
+                    continue
+                self.targets.append((region, center, ring))
+                spacing = np.minimum(spacing, distances)
+                count += 1
 
     def update(self, mapper, state):
         for i in range(OTHER + 1):
