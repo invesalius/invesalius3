@@ -37,6 +37,7 @@ from invesalius.data.source_reconstruction import (
     discover_subject_files,
 )
 from invesalius.data.visualization.surface_painting_visualizer import SurfacePainting
+from invesalius.gui.widgets.color_scale import ColorScale
 from invesalius.i18n import tr as _
 from invesalius.pubsub import pub as Publisher
 
@@ -113,48 +114,8 @@ class TaskPanel(wx.Panel):
         self.scale.Bind(wx.EVT_CHOICE, self.OnSignalDisplayChanged)
         unit_row.Add(self.scale, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 8)
         sizer.Add(unit_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 7)
-        colors = wx.StaticBoxSizer(wx.VERTICAL, self, _("Color scale"))
-        color_grid = wx.FlexGridSizer(cols=3, vgap=3, hgap=6)
-        color_grid.AddGrowableCol(1)
-        self.color_sliders = []
-        self.color_values = []
-        for label, name, tooltip in (
-            (
-                _("Min"),
-                _("Minimum color value"),
-                _("Below this magnitude, the cortex remains gray."),
-            ),
-            (
-                _("Med"),
-                _("Middle color value"),
-                _("Activity reaches full color at this magnitude."),
-            ),
-            (
-                _("Max"),
-                _("Maximum color value"),
-                _("At or above this magnitude, colors reach the end of the scale."),
-            ),
-        ):
-            slider = wx.Slider(self, minValue=0, maxValue=1000, style=wx.SL_HORIZONTAL)
-            slider.SetName(name)
-            slider.SetToolTip(
-                tooltip
-                + " "
-                + _(
-                    "Color limits are magnitudes, mirrored around zero for sources with negative values."
-                )
-            )
-            slider.Bind(wx.EVT_SLIDER, self.OnColorLimitsChanged)
-            value = wx.StaticText(
-                self, label="", size=(75, -1), style=wx.ALIGN_RIGHT | wx.ST_NO_AUTORESIZE
-            )
-            color_grid.Add(wx.StaticText(self, label=label), 0, wx.ALIGN_CENTER_VERTICAL)
-            color_grid.Add(slider, 1, wx.EXPAND)
-            color_grid.Add(value, 0, wx.ALIGN_CENTER_VERTICAL)
-            self.color_sliders.append(slider)
-            self.color_values.append(value)
-        colors.Add(color_grid, 0, wx.EXPAND | wx.ALL, 5)
-        sizer.Add(colors, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 7)
+        self.colors = ColorScale(self, self.OnColorLimitsChanged)
+        sizer.Add(self.colors, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 7)
         self.SetSizerAndFit(sizer)
         self.Bind(wx.EVT_WINDOW_DESTROY, self.OnDestroy)
         Publisher.subscribe(self.OnSourceChanged, "Source reconstruction changed")
@@ -221,30 +182,12 @@ class TaskPanel(wx.Panel):
         lower, upper = series.color_range if loaded else (0.0, 1.0)
         limits = (series.color_limits or (lower, upper / 2, upper)) if loaded else (0.0, 0.5, 1.0)
         factor = series.display_scale[0] if loaded else 1.0
-        for slider, label, value in zip(self.color_sliders, self.color_values, limits):
-            slider.Enable(loaded)
-            position = round((value - lower) / (upper - lower) * 1000)
-            if slider.GetValue() != position:
-                slider.SetValue(position)
-            text = f"{value * factor:.4g}" if loaded else "-"
-            if label.GetLabel() != text:
-                label.SetLabel(text)
+        self.colors.sync(loaded, lower, upper, limits, factor)
 
     def OnColorLimitsChanged(self, event):
         if self._mode is None or self._mode.series is None:
             return
-        positions = [slider.GetValue() for slider in self.color_sliders]
-        index = self.color_sliders.index(event.GetEventObject())
-        if index == 0:
-            positions[0] = min(positions[0], positions[1], positions[2] - 1)
-        elif index == 1:
-            positions[1] = max(positions[0], min(positions[1], positions[2]))
-        else:
-            positions[2] = max(positions[2], positions[1], positions[0] + 1)
-        lower, upper = self._mode.series.color_range
-        limits = [
-            (1 - position / 1000) * lower + (position / 1000) * upper for position in positions
-        ]
+        limits = self.colors.limits(event, *self._mode.series.color_range)
         try:
             Publisher.sendMessage(
                 "Set source reconstruction color limits",

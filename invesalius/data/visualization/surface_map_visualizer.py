@@ -27,8 +27,11 @@ for these maps and can freeze their geometry and appearance as project data.
 from dataclasses import asdict, dataclass, field
 from math import floor, isfinite, log10
 
-from vtkmodules.vtkCommonCore import vtkLookupTable
-from vtkmodules.vtkCommonDataModel import vtkPolyData
+import numpy as np
+from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray, vtk_to_numpy
+from vtkmodules.vtkCommonCore import vtkLookupTable, vtkPoints
+from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
+from vtkmodules.vtkFiltersCore import vtkPolyDataNormals
 from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
 from vtkmodules.vtkRenderingCore import (
     vtkActor,
@@ -36,6 +39,40 @@ from vtkmodules.vtkRenderingCore import (
     vtkPolyDataMapper,
     vtkTextProperty,
 )
+
+
+def cortical_polydata(surface_points, triangles, hemispheres=None):
+    from invesalius.data.surface import SurfaceManager
+
+    if hemispheres is not None:
+        surface_points = surface_points.copy()
+        left, right = (surface_points[hemispheres == side, 0] for side in (0, 1))
+        gap = 0.01 * max(np.ptp(left), np.ptp(right))
+        shift = (left.max() - right.min() + gap) / 2
+        surface_points[hemispheres == 0, 0] -= shift
+        surface_points[hemispheres == 1, 0] += shift
+    points = vtkPoints()
+    points.SetData(numpy_to_vtk(surface_points, deep=True))
+    connectivity = np.column_stack([np.full(len(triangles), 3, dtype=np.int64), triangles]).ravel()
+    cells = vtkCellArray()
+    cells.SetCells(len(triangles), numpy_to_vtkIdTypeArray(connectivity, deep=True))
+    polydata = vtkPolyData()
+    polydata.SetPoints(points)
+    polydata.SetPolys(cells)
+    polydata = SurfaceManager.ConvertPolydataToInv(polydata)
+    normals = vtkPolyDataNormals()
+    normals.SetInputData(polydata)
+    # Splitting duplicates vertices and would break the original source vertex IDs.
+    normals.SplittingOff()
+    normals.AutoOrientNormalsOn()
+    normals.Update()
+    polydata = normals.GetOutput()
+    if polydata.GetNumberOfPoints() != len(surface_points):
+        raise ValueError("Source visualization must preserve the cortical vertex IDs.")
+    coordinates = vtk_to_numpy(polydata.GetPoints().GetData())
+    if not np.isfinite(coordinates).all():
+        raise ValueError("Source geometry cannot be represented in project coordinates.")
+    return polydata
 
 
 @dataclass(frozen=True)
@@ -102,7 +139,7 @@ class SurfaceMap:
     color_bar: ColorBar = field(default_factory=ColorBar)
 
     def __post_init__(self):
-        if not isinstance(self.lookup_table, (vtkLookupTable, vtkColorTransferFunction)):
+        if not isinstance(self.lookup_table, vtkLookupTable | vtkColorTransferFunction):
             raise TypeError("Unsupported surface lookup table.")
         if isinstance(self.lookup_table, vtkColorTransferFunction):
             self.scalar_range = self.lookup_table.GetRange()

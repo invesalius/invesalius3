@@ -21,7 +21,6 @@ import sys
 
 import wx
 import wx.aui
-import wx.lib.agw.fourwaysplitter as fws
 import wx.lib.colourselect as csel
 import wx.lib.platebtn as pbtn
 
@@ -47,6 +46,8 @@ class Panel(wx.Panel):
     def __init__(self, parent):
         wx.Panel.__init__(self, parent, pos=wx.Point(0, 50), size=wx.Size(744, 656))
 
+        self.timeline = self.timeline_owner = None
+        self.SetSizer(wx.BoxSizer(wx.VERTICAL))
         self.__init_aui_manager()
         self.__bind_events_wx()
         self.__bind_events()
@@ -54,8 +55,10 @@ class Panel(wx.Panel):
         # self.__init_mix()
 
     def __init_aui_manager(self):
+        views = wx.Panel(self)
+        self.GetSizer().Add(views, 1, wx.EXPAND)
         self.aui_manager = wx.aui.AuiManager()
-        self.aui_manager.SetManagedWindow(self)
+        self.aui_manager.SetManagedWindow(views)
 
         # TODO: Testar mais e verificar melhor opcao
 
@@ -83,7 +86,7 @@ class Panel(wx.Panel):
         # problema: sash control soh aparece no sentido ertical
         # tentativa de solucionar problema seria utilizar Fixed, mas qdo se aciona maximizar nao maximiza inteiro
 
-        p1 = slice_viewer.Viewer(self, "AXIAL")
+        p1 = slice_viewer.Viewer(views, "AXIAL")
         s1 = (
             wx.aui.AuiPaneInfo()
             .Centre()
@@ -94,7 +97,7 @@ class Panel(wx.Panel):
             .CloseButton(False)
         )
 
-        p2 = slice_viewer.Viewer(self, "CORONAL")
+        p2 = slice_viewer.Viewer(views, "CORONAL")
         s2 = (
             wx.aui.AuiPaneInfo()
             .Centre()
@@ -105,7 +108,7 @@ class Panel(wx.Panel):
             .CloseButton(False)
         )
 
-        p3 = slice_viewer.Viewer(self, "SAGITAL")
+        p3 = slice_viewer.Viewer(views, "SAGITAL")
         s3 = (
             wx.aui.AuiPaneInfo()
             .Centre()
@@ -116,7 +119,7 @@ class Panel(wx.Panel):
             .CloseButton(False)
         )
 
-        p4 = VolumeViewerCover(self)
+        p4 = VolumeViewerCover(views)
         # p4 = volume_viewer.Viewer(self)
         s4 = (
             wx.aui.AuiPaneInfo()
@@ -167,7 +170,39 @@ class Panel(wx.Panel):
         Publisher.subscribe(self.OnSetTargetMode, "Set target mode")
         Publisher.subscribe(self.OnStartNavigation, "Start navigation")
         Publisher.subscribe(self.UpdateViewerCaption, "Update viewer caption")
+        Publisher.subscribe(self.SetTimeline, "Set viewer timeline")
+        Publisher.subscribe(self.UpdateTimeline, "Update viewer timeline")
+        Publisher.subscribe(self.ClearTimeline, "Close project data")
         Publisher.subscribe(self._Exit, "Exit")
+
+    def SetTimeline(self, owner, visible):
+        if not visible:
+            if owner is self.timeline_owner:
+                self.ClearTimeline()
+            return
+        if owner is not self.timeline_owner:
+            self.ClearTimeline()
+            self.timeline = owner.create_timeline(self)
+            self.timeline_owner = owner
+            self.GetSizer().Add(self.timeline, 0, wx.EXPAND)
+        self.UpdateTimeline(owner)
+        self.Layout()
+
+    def UpdateTimeline(self, owner):
+        if self.timeline is not None and owner is self.timeline_owner:
+            owner.update_timeline(self.timeline)
+            self.timeline.sync()
+
+    def ClearTimeline(self):
+        if self.timeline is None:
+            return
+        if self.timeline.playback is not None:
+            self.timeline.playback.pause()
+        self.timeline.clear()
+        self.GetSizer().Detach(self.timeline)
+        self.timeline.Destroy()
+        self.timeline = self.timeline_owner = None
+        self.Layout()
 
     def UpdateViewerCaption(self, viewer_name: str, caption: str):
         """Update the caption of a viewer pane.
@@ -213,6 +248,8 @@ class Panel(wx.Panel):
             Publisher.sendMessage("Hide raycasting widget")
 
     def _Exit(self):
+        Publisher.unsubscribe_owner(self)
+        self.ClearTimeline()
         self.p4.dispose()
         self.aui_manager.UnInit()
 
