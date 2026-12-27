@@ -309,12 +309,11 @@ class EditionHistory:
         v_redo = False
 
         if self.history and visible:
-            v_undo = True
-            v_redo = True
-            if self.index == 0:
-                v_undo = False
-            elif self.index == len(self.history) - 1:
-                v_redo = False
+            # A delta at index zero is undoable; a 2D initial snapshot is not.
+            v_undo = self.index > 0 or (
+                self.index == 0 and isinstance(self.history[0], DeltaHistoryNode)
+            )
+            v_redo = self.index < len(self.history) - 1
 
         Publisher.sendMessage("Enable undo", value=v_undo)
         Publisher.sendMessage("Enable redo", value=v_redo)

@@ -1,8 +1,77 @@
 import os
 
 import numpy as np
+import pytest
 
 from invesalius.data.mask import DeltaHistoryNode, EditionHistory
+
+
+@pytest.fixture
+def history_buttons(monkeypatch):
+    states = {}
+
+    def send_message(topic, **kwargs):
+        if topic in ("Enable undo", "Enable redo"):
+            states[topic] = kwargs["value"]
+
+    monkeypatch.setattr("invesalius.data.mask.Publisher.sendMessage", send_message)
+    return states
+
+
+@pytest.mark.parametrize(
+    "edit_count,undo_count,expected_undo,expected_redo",
+    [
+        (0, 0, False, False),
+        (1, 0, True, False),
+        (1, 1, False, True),
+        (2, 0, True, False),
+        (2, 1, True, True),
+        (2, 2, False, True),
+    ],
+)
+def test_volume_history_buttons_after_visibility_change(
+    history_buttons, edit_count, undo_count, expected_undo, expected_redo
+):
+    history = EditionHistory()
+    matrix = np.zeros((2, 2, 2), dtype=np.uint8)
+    for i in range(edit_count):
+        previous = matrix.copy()
+        matrix[i, 0, 0] = 255
+        history.new_node(0, "VOLUME", matrix, previous, tool_id="BRUSH")
+    for _ in range(undo_count):
+        history.undo(matrix)
+
+    history._config_undo_redo(False)
+    assert history_buttons == {"Enable undo": False, "Enable redo": False}
+
+    history._config_undo_redo(True)
+    assert history_buttons == {"Enable undo": expected_undo, "Enable redo": expected_redo}
+
+    # A restored Undo button must correspond to an edit that can be undone/redone.
+    if expected_undo:
+        edited = matrix.copy()
+        history.undo(matrix)
+        assert not np.array_equal(matrix, edited)
+        history.redo(matrix)
+        np.testing.assert_array_equal(matrix, edited)
+        history._config_undo_redo(True)
+        assert history_buttons == {"Enable undo": expected_undo, "Enable redo": expected_redo}
+
+
+@pytest.mark.parametrize("undo_edit", [False, True])
+def test_slice_history_buttons_preserve_initial_snapshot(history_buttons, undo_edit):
+    history = EditionHistory()
+    matrix = np.zeros((3, 3, 3), dtype=np.uint8)
+    previous = matrix[1, 1:, 1:].copy()
+    matrix[1, 1, 1] = 255
+    history.new_node(0, "AXIAL", matrix[1, 1:, 1:].copy(), previous)
+    if undo_edit:
+        history.undo(matrix)
+
+    history._config_undo_redo(False)
+    assert history_buttons == {"Enable undo": False, "Enable redo": False}
+    history._config_undo_redo(True)
+    assert history_buttons == {"Enable undo": not undo_edit, "Enable redo": undo_edit}
 
 
 def test_delta_history_node_sparse():
