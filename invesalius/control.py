@@ -464,11 +464,11 @@ class Controller:
                     return
 
                 # Save the NIfTI file cleanly without popping a dialog
-                if len(mask_indexes) > 1:
-                    # Append mask name if exporting multiple via loop
-                    base_path = filepath.split(".nii")[0]
-                    ext = ".nii" if filepath.endswith(".nii") else ".nii.gz"
-                    save_path = f"{base_path}_{mask.name}{ext}"
+                if total_masks > 1:
+                    directory, filename = os.path.split(os.fsdecode(filepath))
+                    ext = ".nii" if filename.endswith(".nii") else ".nii.gz"
+                    stem = filename.removesuffix(ext)
+                    save_path = os.path.join(directory, f"{stem}_{mask.name}{ext}")
                 else:
                     save_path = filepath
 
