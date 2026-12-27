@@ -54,6 +54,100 @@ def prepare_seed_coordinates(seed_coordinates):
     return np.ascontiguousarray(seed_coordinates)
 
 
+def prepare_act_seed_filter(image):
+    """Keep ACT label 1 and its world-to-voxel transform for tract seeds."""
+    labels = image.get_fdata()
+    affine = np.asarray(image.affine)
+    if (
+        labels.ndim != 3
+        or not np.isfinite(labels).all()
+        or not np.isin(labels, (-1, 0, 1, 2)).all()
+        or not np.any(labels == 1)
+    ):
+        raise ValueError(
+            "ACT must be a 3D Trekker label image (-1 outside, 0 CSF, 1 white matter, "
+            "2 gray matter), containing white matter."
+        )
+    if (
+        affine.shape != (4, 4)
+        or not np.isfinite(affine).all()
+        or not np.allclose(affine[3], (0, 0, 0, 1))
+        or np.linalg.matrix_rank(affine) != 4
+        or image.header.get_xyzt_units()[0] not in ("unknown", "mm")
+    ):
+        raise ValueError("ACT must have valid world coordinates in millimeters.")
+    return labels == 1, np.linalg.inv(affine)
+
+
+def white_matter_seed_mask(points, white_matter, world_to_voxel):
+    """Look up nearest ACT labels, rejecting positions outside the image."""
+    voxels = points @ world_to_voxel[:3, :3].T + world_to_voxel[:3, 3]
+    inside = (
+        np.isfinite(voxels).all(axis=1)
+        & (voxels >= -0.5).all(axis=1)
+        & (voxels < np.asarray(white_matter.shape) - 0.5).all(axis=1)
+    )
+    indices = np.floor(voxels[inside] + 0.5).astype(np.intp)
+    selected = np.zeros(len(points), dtype=bool)
+    selected[inside] = white_matter[tuple(indices.T)]
+    return selected
+
+
+class _TractographyStability:
+    def __init__(self):
+        self.pose = None
+        self.coil_pose = None
+        self.since = 0.0
+
+    def update(self, pose, coil_pose):
+        now = time.monotonic()
+        if not np.all(np.isfinite(pose)) or not np.all(np.isfinite(coil_pose)):
+            self.pose = None
+            return False
+
+        moved = self.pose is None
+        if self.pose is not None:
+            distance = np.linalg.norm(pose[:3, 3] - self.pose[:3, 3])
+            coil_distance = np.linalg.norm(coil_pose[:3, 3] - self.coil_pose[:3, 3])
+            rotation = self.coil_pose[:3, :3].T @ coil_pose[:3, :3]
+            angle = np.degrees(np.arccos(np.clip((np.trace(rotation) - 1) / 2, -1, 1)))
+            moved = (
+                distance >= const.TRACT_STABILITY_DISTANCE
+                or coil_distance >= const.TRACT_STABILITY_DISTANCE
+                or angle >= const.TRACT_STABILITY_ANGLE
+            )
+        if moved:
+            # Keep a fixed reference so slow movement cannot accumulate indefinitely.
+            self.pose = pose.copy()
+            self.coil_pose = coil_pose.copy()
+            self.since = now
+        return now - self.since >= const.TRACT_STABILITY_TIME
+
+
+def _publish_tracts(output_queue, payload):
+    try:
+        output_queue.put_nowait(payload)
+    except queue.Full:
+        # A newer result or invalidation supersedes the queued bundle.
+        try:
+            output_queue.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            output_queue.task_done()
+        output_queue.put_nowait(payload)
+
+
+def _append_branch(bundle, branch):
+    # Share completed branches without changing bundles already sent to the renderer.
+    updated_bundle = vtkMultiBlockDataSet()
+    n_branches = 0 if bundle is None else bundle.GetNumberOfBlocks()
+    for block_id in range(n_branches):
+        updated_bundle.SetBlock(block_id, bundle.GetBlock(block_id))
+    updated_bundle.SetBlock(n_branches, branch)
+    return updated_bundle
+
+
 def compute_directions(trk_n, alpha=255):
     """Compute direction of a single tract in each point and return as an RGBA color
 
@@ -168,7 +262,7 @@ def compute_tracts(trk_list, n_tract=0, alpha=255):
     return branch
 
 
-def compute_and_visualize_tracts(trekker, position, affine, affine_vtk, n_tracts_max):
+def compute_and_visualize_tracts(trekker, position, affine, affine_vtk, n_tracts_max, n_threads):
     """Compute tractograms using the Trekker library.
 
     :param trekker: Trekker library instance
@@ -181,6 +275,8 @@ def compute_and_visualize_tracts(trekker, position, affine, affine_vtk, n_tracts
     :type affine_vtk: vtkMatrix4x4
     :param n_tracts_max: maximum number of tracts to compute
     :type n_tracts_max: int
+    :param n_threads: configured Trekker worker count and seed batch size
+    :type n_threads: int
     """
 
     # root = vtk.vtkMultiBlockDataSet()
@@ -191,7 +287,6 @@ def compute_and_visualize_tracts(trekker, position, affine, affine_vtk, n_tracts
     seed_trk = img_utils.convert_world_to_voxel(position, affine)
     bundle = vtkMultiBlockDataSet()
     n_branches, n_tracts, count_loop = 0, 0, 0
-    n_threads = 2 * const.N_CPU - 1
 
     while n_tracts < n_tracts_max:
         n_param = 1 + (count_loop % 10)
@@ -241,9 +336,10 @@ class ComputeTractsThread(threading.Thread):
 
         Sleep function in run method is used to avoid blocking GUI and more fluent, real-time navigation
 
-        :param inp: List of inputs: trekker instance, affine numpy array, seed_offset, seed_radius, n_threads
+        :param inp: List of inputs: trekker instance, affine numpy array, seed offset, total number of tracts,
+         seed radius, number of threads, ACT seed filter, affine vtk matrix
         :type inp: list
-        :param queues: Queue list with coord_tracts_queue (Queue instance that manage co-registered coordinates) and
+        :param queues: Queue list with coord_tracts_queue (seed and coil pose pairs) and
          tracts_queue (Queue instance that manage the tracts to be visualized)
         :type queues: list[queue.Queue, queue.Queue]
         :param event: Threading event to coordinate when tasks as done and allow UI release
@@ -271,11 +367,11 @@ class ComputeTractsThread(threading.Thread):
             n_threads,
             act_data,
             affine_vtk,
-            img_shift,
         ) = self.inp
         # n_threads = n_tracts_total
-        n_threads = max(1, int(n_threads / 4))
-        p_old = np.array([[0.0, 0.0, 0.0]])
+        n_threads = max(1, n_threads)
+        stability = _TractographyStability()
+        bundle = None
         n_tracts = 0
 
         # Compute the tracts
@@ -285,7 +381,23 @@ class ComputeTractsThread(threading.Thread):
                 # print("Computing tracts")
                 # get from the queue the coordinates, coregistration transformation matrix, and flipped matrix
                 # print("Here")
-                m_img_flip = self.coord_tracts_queue.get_nowait()
+                m_img_flip, coil_pose = self.coord_tracts_queue.get_nowait()
+                # Keep the seed visible while streamline computation waits for stability.
+                coord_offset = m_img_flip[:3, -1] - offset * m_img_flip[:3, 2]
+                coord_offset_w = (np.linalg.inv(affine) @ np.append(coord_offset, 1.0))[:3]
+                if not stability.update(m_img_flip, coil_pose):
+                    bundle = None
+                    n_tracts = 0
+                    _publish_tracts(
+                        self.tracts_queue, (None, affine_vtk, coord_offset, coord_offset_w)
+                    )
+                    self.coord_tracts_queue.task_done()
+                    time.sleep(self.sle)
+                    continue
+                if n_tracts >= n_tracts_total:
+                    self.coord_tracts_queue.task_done()
+                    time.sleep(self.sle)
+                    continue
                 # coord, m_img, m_img_flip = self.coord_queue.get_nowait()
                 # print('ComputeTractsThread: get {}'.format(count))
 
@@ -298,66 +410,39 @@ class ComputeTractsThread(threading.Thread):
                 # m_img_flip = m_img.copy()
                 # m_img_flip[1, -1] = -m_img_flip[1, -1]
 
-                # translate the coordinate along the normal vector of the object/coil
-                coord_offset = m_img_flip[:3, -1] - offset * m_img_flip[:3, 2]
-                # coord_offset = np.array([[27.53, -77.37, 46.42]])
-                dist = abs(np.linalg.norm(p_old - np.asarray(coord_offset)))
-                p_old = coord_offset.copy()
-
                 # print("p_new_shape", coord_offset.shape)
                 # print("m_img_flip_shape", m_img_flip.shape)
                 seed_trk = img_utils.convert_world_to_voxel(coord_offset, affine)
-                coord_offset_w = np.hstack((coord_offset, 1.0)).reshape([4, 1])
                 # Juuso's
                 # seed_trk = np.array([[-8.49, -8.39, 2.5]])
                 # Baran M1
                 # seed_trk = np.array([[27.53, -77.37, 46.42]])
                 # print("Seed: {}".format(seed))
 
-                # set the seeds for trekker, one seed is repeated n_threads times
-                # trekker has internal multiprocessing approach done in C. Here the number of available threads is give,
-                # but in case a large number of tracts is requested, it will compute all in parallel automatically
-                # for a more fluent navigation, better to compute the maximum number the computer handles
+                # Match the seed batch to the configured native worker budget.
                 seed_coordinates = prepare_seed_coordinates(np.repeat(seed_trk, n_threads, axis=0))
                 if seed_coordinates is None:
                     self.coord_tracts_queue.task_done()
+                    time.sleep(self.sle)
                     continue
                 trekker.seed_coordinates(seed_coordinates)
 
                 # run the trekker, this is the slowest line of code, be careful to just use once!
                 trk_list = trekker.run()
 
-                if len(trk_list) > 2:
-                    # print("dist: {}".format(dist))
-                    if dist >= seed_radius:
-                        # when moving the coil further than the seed_radius restart the bundle computation
-                        bundle = vtkMultiBlockDataSet()
-                        n_branches = 0
-                        branch = compute_tracts(trk_list, n_tract=0, alpha=255)
-                        bundle.SetBlock(n_branches, branch)
-                        n_branches += 1
-                        n_tracts = branch.GetNumberOfBlocks()
+                if len(trk_list):
+                    branch = compute_tracts(trk_list, n_tract=0, alpha=255)
+                    bundle = _append_branch(bundle, branch)
+                    n_tracts += branch.GetNumberOfBlocks()
 
-                    # TODO: maybe keep computing even if reaches the maximum
-                    elif dist < seed_radius and n_tracts < n_tracts_total:
-                        # compute tracts blocks and add to bungle until reaches the maximum number of tracts
-                        branch = compute_tracts(trk_list, n_tract=0, alpha=255)
-                        if bundle:
-                            bundle.SetBlock(n_branches, branch)
-                            n_tracts += branch.GetNumberOfBlocks()
-                            n_branches += 1
-
-                else:
-                    bundle = None
-
-                coord_offset_w = np.linalg.inv(affine) @ coord_offset_w
-                coord_offset_w = np.squeeze(coord_offset_w.T[:, :3])
                 # rethink if this should be inside the if condition, it may lock the thread if no tracts are found
                 # use no wait to ensure maximum speed and avoid visualizing old tracts in the queue, this might
                 # be more evident in slow computer or for heavier tract computations, it is better slow update
                 # than visualizing old data
                 # self.visualization_queue.put_nowait([coord, m_img, bundle])
-                self.tracts_queue.put_nowait((bundle, affine_vtk, coord_offset, coord_offset_w))
+                _publish_tracts(
+                    self.tracts_queue, (bundle, affine_vtk, coord_offset, coord_offset_w)
+                )
                 # print('ComputeTractsThread: put {}'.format(count))
 
                 self.coord_tracts_queue.task_done()
@@ -391,10 +476,9 @@ class ComputeTractsACTThread(threading.Thread):
         Sleep function in run method is used to avoid blocking GUI and more fluent, real-time navigation
 
         :param input_list: List of inputs: trekker instance, affine numpy array, seed offset, total number of tracts,
-         seed radius, number of threads in computer, ACT data array, affine vtk matrix,
-          image shift for vtk to mri transformation
+         seed radius, number of threads in computer, ACT seed filter, affine vtk matrix
         :type input_list: list
-        :param queues: Queue list with coord_tracts_queue (Queue instance that manage co-registered coordinates) and
+        :param queues: Queue list with coord_tracts_queue (seed and coil pose pairs) and
          tracts_queue (Queue instance that manage the tracts to be visualized)
         :type queues: list[queue.Queue, queue.Queue]
         :param event: Threading event to coordinate when tasks as done and allow UI release
@@ -420,13 +504,12 @@ class ComputeTractsACTThread(threading.Thread):
             n_threads,
             act_data,
             affine_vtk,
-            img_shift,
         ) = self.input_list
 
-        p_old = np.array([[0.0, 0.0, 0.0]])
-        n_branches, n_tracts, count_loop = 0, 0, 0
+        inv_affine = np.linalg.inv(affine)
+        stability = _TractographyStability()
+        n_tracts, count_loop = 0, 0
         bundle = None
-        dist_radius = 1.5
 
         # TODO: Try a denser and bigger grid, because it's just a matrix multiplication
         #  maybe 15 mm below the coil offset by default and 5 cm deep
@@ -444,12 +527,26 @@ class ComputeTractsACTThread(threading.Thread):
         while not self.event.is_set():
             try:
                 # get from the queue the coordinates, coregistration transformation matrix, and flipped matrix
-                m_img_flip = self.coord_tracts_queue.get_nowait()
-
-                # DEBUG: Uncomment the m_img_flip below so that distance is fixed and tracts keep computing
-                # m_img_flip[:3, -1] = (5., 10., 12.)
-                dist = abs(np.linalg.norm(p_old - np.asarray(m_img_flip[:3, -1])))
-                p_old = m_img_flip[:3, -1].copy()
+                m_img_flip, coil_pose = self.coord_tracts_queue.get_nowait()
+                # Query ACT in its own voxel geometry, using world coordinates between images.
+                coord_list_w_tr = m_img_flip @ coord_list_w
+                coord_offset = grid_offset(act_data, coord_list_w_tr, inv_affine)
+                if coord_offset is None:
+                    coord_offset = m_img_flip[:3, -1] - offset * m_img_flip[:3, 2]
+                coord_offset_w = (inv_affine @ np.append(coord_offset, 1.0))[:3]
+                if not stability.update(m_img_flip, coil_pose):
+                    bundle = None
+                    n_tracts, count_loop = 0, 0
+                    _publish_tracts(
+                        self.tracts_queue, (None, affine_vtk, coord_offset, coord_offset_w)
+                    )
+                    self.coord_tracts_queue.task_done()
+                    time.sleep(self.sleep_thread)
+                    continue
+                if n_tracts >= n_tracts_total:
+                    self.coord_tracts_queue.task_done()
+                    time.sleep(self.sleep_thread)
+                    continue
 
                 # Uncertainty visualization  --
                 # each tract branch is computed with one minFODamp adjusted from 0.01 to 0.1
@@ -464,19 +561,6 @@ class ComputeTractsACTThread(threading.Thread):
                 trekker.minFODamp(n_param * 0.01)
                 # ---
 
-                try:
-                    # The original seed location is replaced by the gray-white matter interface that is closest to
-                    # the coil center
-                    coord_list_w_tr = m_img_flip @ coord_list_w
-                    coord_offset = grid_offset(act_data, coord_list_w_tr, img_shift)
-                except IndexError:
-                    # This error might be caused by the coordinate exceeding the image array dimensions.
-                    # This happens during navigation because the coil location can have coordinates outside the image
-                    # boundaries
-                    # Translate the coordinate along the normal vector of the object/coil
-                    coord_offset = m_img_flip[:3, -1] - offset * m_img_flip[:3, 2]
-                # ---
-
                 # Spherical sampling of seed coordinates ---
                 # compute the samples of a sphere centered on seed coordinate offset by the grid
                 # given in the invesalius-vtk space
@@ -485,40 +569,9 @@ class ComputeTractsACTThread(threading.Thread):
                 # translate the spherical grid samples to the coil location in invesalius-vtk space
                 seed_trk_r_inv = m_seed @ coord_list_sphere[:, samples]
 
-                coord_offset_w = np.hstack((coord_offset, 1.0)).reshape([4, 1])
-
-                try:
-                    # Anatomic constrained seed computation ---
-                    # find only the samples inside the white matter as with the ACT enabled in the Trekker,
-                    # it does not compute any tracts outside the white matter
-                    # convert from inveslaius-vtk to mri space
-                    seed_trk_r_mri = seed_trk_r_inv[:3, :].T.astype(int) + np.array(
-                        [[0, img_shift, 0]], dtype=np.int32
-                    )
-                    labs = act_data[
-                        seed_trk_r_mri[..., 0], seed_trk_r_mri[..., 1], seed_trk_r_mri[..., 2]
-                    ]
-                    # find all samples in the white matter
-                    labs_id = np.where(labs == 1)
-                    # Trekker has internal multiprocessing approach done in C. Here the number of available threads - 1
-                    # is given, but in case a large number of tracts is requested, it will compute all in parallel
-                    # automatically for a more fluent navigation, better to compute the maximum number the computer can
-                    # handle otherwise gets too slow for the multithreading in Python
-                    seed_trk_r_inv_sampled = seed_trk_r_inv[:, labs_id[0][:n_threads]]
-
-                except IndexError:
-                    # same as on the grid offset above, if the coil is too far from the mri volume the array indices
-                    # are beyond the mri boundaries
-                    # in this case use the grid center instead of the spherical samples
-                    seed_trk_r_inv_sampled = coord_offset_w.copy()
-
-                # convert to the world coordinate system for trekker
-                seed_trk_r_world_sampled = np.linalg.inv(affine) @ seed_trk_r_inv_sampled
-                seed_trk_r_world_sampled = seed_trk_r_world_sampled.T[:, :3]
-
-                # convert to the world coordinate system for saving in the marker list
-                coord_offset_w = np.linalg.inv(affine) @ coord_offset_w
-                coord_offset_w = np.squeeze(coord_offset_w.T[:, :3])
+                seed_trk_r_world = (inv_affine @ seed_trk_r_inv)[:3].T
+                white_matter = white_matter_seed_mask(seed_trk_r_world, *act_data)
+                seed_trk_r_world_sampled = seed_trk_r_world[white_matter][:n_threads]
 
                 # DEBUG: uncomment the seed_trk below
                 # seed_trk.shape == [1, 3]
@@ -532,68 +585,21 @@ class ComputeTractsACTThread(threading.Thread):
                 # seed_trk = np.array([[29.12, -13.33, 31.65]])
                 # seed_trk_img = np.array([[117, 127, 161]])
 
-                # When moving the coil further than the seed_radius restart the bundle computation
-                # Currently, it stops to compute tracts when the maximum number of tracts is reached maybe keep
-                # computing even if reaches the maximum
-                if dist >= dist_radius:
-                    bundle = None
-                    n_tracts, n_branches = 0, 0
+                seed_coordinates = prepare_seed_coordinates(seed_trk_r_world_sampled)
+                if seed_coordinates is None:
+                    _publish_tracts(
+                        self.tracts_queue, (bundle, affine_vtk, coord_offset, coord_offset_w)
+                    )
+                    self.coord_tracts_queue.task_done()
+                    time.sleep(self.sleep_thread)
+                    continue
+                trekker.seed_coordinates(seed_coordinates)
+                trk_list = trekker.run()
 
-                    # we noticed that usually the navigation lags or crashes when moving the coil location
-                    # to reduce the overhead for when the coil is moving, we compute only half the number of tracts
-                    # that should be computed when the coil is fixed in the same location
-                    # required input is Nx3 array
-                    seed_coordinates = prepare_seed_coordinates(seed_trk_r_world_sampled[::2, :])
-                    if seed_coordinates is None:
-                        self.coord_tracts_queue.task_done()
-                        continue
-                    trekker.seed_coordinates(seed_coordinates)
-                    # run the trekker, this is the slowest line of code, be careful to just use once!
-                    trk_list = trekker.run()
-
-                    # check if any tract was found, otherwise doesn't count
-                    if len(trk_list):
-                        # a bundle consists for multiple branches and each branch consists of multiple streamlines
-                        # every iteration in the main loop adds a branch to the bundle
-                        branch = compute_tracts(trk_list, n_tract=0, alpha=alpha)
-                        n_tracts = branch.GetNumberOfBlocks()
-
-                        # create and add branch to the bundle
-                        bundle = vtkMultiBlockDataSet()
-                        bundle.SetBlock(n_branches, branch)
-                        n_branches = 1
-
-                elif dist < dist_radius and n_tracts < n_tracts_total:
-                    # when the coil is fixed in place and the number of tracts is smaller than the total
-                    if not bundle:
-                        # same as above, when creating the bundle (vtkMultiBlockDataSet) we only compute half the number
-                        # of tracts to reduce the overhead
-                        bundle = vtkMultiBlockDataSet()
-                        # required input is Nx3 array
-                        seed_coordinates = prepare_seed_coordinates(
-                            seed_trk_r_world_sampled[::2, :]
-                        )
-                        n_tracts, n_branches = 0, 0
-                    else:
-                        # if the bundle exists compute all tracts requested
-                        # required input is Nx3 array
-                        seed_coordinates = prepare_seed_coordinates(seed_trk_r_world_sampled)
-
-                    if seed_coordinates is None:
-                        self.coord_tracts_queue.task_done()
-                        continue
-                    trekker.seed_coordinates(seed_coordinates)
-
-                    trk_list = trekker.run()
-
-                    if len(trk_list):
-                        # compute tract blocks and add to bundle until reaches the maximum number of tracts
-                        # the alpha changes depending on the parameter set
-                        branch = compute_tracts(trk_list, n_tract=0, alpha=alpha)
-                        n_tracts += branch.GetNumberOfBlocks()
-                        # add branch to the bundle
-                        bundle.SetBlock(n_branches, branch)
-                        n_branches += 1
+                if len(trk_list):
+                    branch = compute_tracts(trk_list, n_tract=0, alpha=alpha)
+                    n_tracts += branch.GetNumberOfBlocks()
+                    bundle = _append_branch(bundle, branch)
 
                 # keep adding to the number of loops even if the tracts were not find
                 # this will keep the minFODamp changing and new seed coordinates being tried which would allow
@@ -603,7 +609,9 @@ class ComputeTractsACTThread(threading.Thread):
                 # use "nowait" to ensure maximum speed and avoid visualizing old tracts in the queue, this might
                 # be more evident in slow computer or for heavier tract computations, it is better slow update
                 # than visualizing old data
-                self.tracts_queue.put_nowait((bundle, affine_vtk, coord_offset, coord_offset_w))
+                _publish_tracts(
+                    self.tracts_queue, (bundle, affine_vtk, coord_offset, coord_offset_w)
+                )
                 self.coord_tracts_queue.task_done()
 
             # if no coordinates pass
@@ -645,51 +653,19 @@ def set_trekker_parameters(trekker, params):
     # trekker.useBestAtInit(params['use_best_init'])
     # trekker.initMaxEstTrials(params['init_max_est_trials'])
 
-    # check number if number of cores is valid in configuration file,
-    # otherwise use the maximum number of threads which is usually 2*N_CPUS
-    n_threads = 2 * const.N_CPU - 1
-    if isinstance((params["numb_threads"]), int) and params["numb_threads"] <= (
-        2 * const.N_CPU - 1
-    ):
-        n_threads = params["numb_threads"]
+    # Reserve CPU capacity for tracking, VTK and the GUI.
+    thread_limit = max(1, const.N_CPU // 2)
+    n_threads = params["numb_threads"]
+    if not isinstance(n_threads, int) or not 1 <= n_threads <= thread_limit:
+        n_threads = thread_limit
 
     trekker.numberOfThreads(n_threads)
     # print("Trekker config updated: n_threads, {}; seed_max, {}".format(n_threads, params['seed_max']))
     return trekker, n_threads
 
 
-def grid_offset(data, coord_list_w_tr, img_shift):
-    # convert to int so coordinates can be used as indices in the MRI image space
-    coord_list_w_tr_mri = coord_list_w_tr[:3, :].T.astype(int) + np.array([[0, img_shift, 0]])
-
-    # FIX: IndexError: index 269 is out of bounds for axis 2 with size 256
-    # error occurs when running line "labs = data[coord..."
-    # need to check why there is a coordinate outside the MRI bounds
-
-    # extract the first occurrence of a specific label from the MRI image
-    labs = data[
-        coord_list_w_tr_mri[..., 0], coord_list_w_tr_mri[..., 1], coord_list_w_tr_mri[..., 2]
-    ]
-    lab_first = np.where(labs == 1)
-    if not lab_first:
-        pt_found_inv = None
-    else:
-        pt_found = coord_list_w_tr[:, lab_first[0][0]][:3]
-        # convert coordinate back to invesalius 3D space
-        pt_found_inv = pt_found - np.array([0.0, img_shift, 0.0])
-
-    # lab_first = np.argmax(labs == 1)
-    # if labs[lab_first] == 1:
-    #     pt_found = coord_list_w_tr_mri[lab_first, :]
-    #     # convert coordinate back to invesalius 3D space
-    #     pt_found_inv = pt_found - np.array([0., img_shift, 0.])
-    # else:
-    #     pt_found_inv = None
-
-    # # convert to world coordinate space to use as seed for fiber tracking
-    # pt_found_tr = np.append(pt_found, 1)[np.newaxis, :].T
-    # # default affine in invesalius is actually the affine inverse
-    # pt_found_tr = np.linalg.inv(affine) @ pt_found_tr
-    # pt_found_tr = pt_found_tr[:3, 0, np.newaxis].T
-
-    return pt_found_inv
+def grid_offset(act_filter, coord_list_w_tr, inv_affine):
+    """Return the closest white-matter grid point in InVesalius coordinates."""
+    world = (inv_affine @ coord_list_w_tr)[:3].T
+    selected = np.flatnonzero(white_matter_seed_mask(world, *act_filter))
+    return coord_list_w_tr[:3, selected[0]] if len(selected) else None

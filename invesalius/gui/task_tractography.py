@@ -17,8 +17,10 @@
 #    detalhes.
 # --------------------------------------------------------------------------
 
+import sys
 import time
 from functools import partial
+from pathlib import Path
 
 import nibabel as nb
 import numpy as np
@@ -54,7 +56,6 @@ import wx.lib.masked.numctrl
 import invesalius.constants as const
 import invesalius.data.slice_ as sl
 import invesalius.data.tractography as dti
-import invesalius.data.vtk_utils as vtk_utils
 import invesalius.gui.dialogs as dlg
 import invesalius.utils as utils
 from invesalius.i18n import tr as _
@@ -86,6 +87,10 @@ class InnerTaskPanel(wx.Panel):
         self.affine = np.identity(4)
         self.affine_vtk = None
         self.trekker = None
+        self.n_threads = None
+        self.act_seed_filter = None
+        self.act_filename = None
+        self.act_enabled = False
         self.n_tracts = const.N_TRACTS
         self.view_tracts = False
         self.seed_offset = const.SEED_OFFSET
@@ -262,7 +267,36 @@ class InnerTaskPanel(wx.Panel):
             Publisher.sendMessage("Update marker offset state", create=False)
 
     def OnEnableACT(self, evt, ctrl):
-        Publisher.sendMessage("Enable ACT", data=ctrl.GetValue())
+        try:
+            self.SetACTEnabled(ctrl.GetValue())
+        except Exception as error:
+            ctrl.SetValue(self.act_enabled)
+            with dlg.ErrorMessageBox(
+                wx.GetApp().GetTopWindow(), _("Error updating ACT"), str(error)
+            ) as dialog:
+                dialog.ShowModal()
+        Publisher.sendMessage("Enable ACT", data=self.act_enabled)
+
+    def SetACTEnabled(self, enabled):
+        if self.nav_status:
+            raise ValueError(_("Stop navigation before changing ACT."))
+        if self.trekker is None or (enabled and self.act_seed_filter is None):
+            raise ValueError(_("Load FOD and ACT before enabling ACT."))
+        if enabled and not Path(self.act_filename).is_file():
+            raise ValueError(_("The ACT file is no longer available. Import it again."))
+        self.trekker.clearPathwayRules()
+        self.act_enabled = False
+        try:
+            if enabled:
+                filename = self.act_filename.encode("utf-8")
+                self.trekker.pathway_stop_at_entry(filename, -1)  # outside
+                self.trekker.pathway_discard_if_ends_inside(filename, 1)  # white matter
+                self.trekker.pathway_discard_if_enters(filename, 0)  # CSF
+        except Exception:
+            self.trekker.clearPathwayRules()
+            raise
+        self.act_enabled = enabled
+        Publisher.sendMessage("Update ACT data", data=self.act_seed_filter)
 
     def UpdateNavigationStatus(self, nav_status, vis_status):
         self.nav_status = nav_status
@@ -283,7 +317,7 @@ class InnerTaskPanel(wx.Panel):
 
         if not self.affine_vtk:
             slic = sl.Slice()
-            self.affine, self.affine_vtk, img_shift = slic.get_world_to_invesalius_vtk_affine()
+            self.affine, self.affine_vtk = slic.get_world_to_invesalius_vtk_affine()[:2]
 
         if filename:
             Publisher.sendMessage("Update status text in GUI", label=_("Busy"))
@@ -326,81 +360,103 @@ class InnerTaskPanel(wx.Panel):
         print("Import Complete")
         if trekker is not None:
             self.trekker = trekker.result()
-            self.trekker, n_threads = dti.set_trekker_parameters(self.trekker, self.trekker_cfg)
+            self.trekker, self.n_threads = dti.set_trekker_parameters(
+                self.trekker, self.trekker_cfg
+            )
+            self.act_seed_filter = self.act_filename = None
+            self.act_enabled = False
+            self.checkACT.SetValue(False)
+            self.checkACT.Enable(False)
+            Publisher.sendMessage("Enable ACT", data=False)
+            Publisher.sendMessage("Update ACT data", data=None)
 
             self.checktracts.Enable(True)
             self.checktracts.SetValue(True)
             self.view_tracts = True
 
             Publisher.sendMessage("Update Trekker object", data=self.trekker)
-            Publisher.sendMessage("Update number of threads", data=n_threads)
+            Publisher.sendMessage("Update number of threads", data=self.n_threads)
             Publisher.sendMessage("Update tracts visualization", data=1)
             Publisher.sendMessage("Update status text in GUI", label=_("Trekker initialized"))
             self.tp.running = False
 
     def OnLoadACT(self, event=None):
-        if self.trekker:
-            Publisher.sendMessage("Begin busy cursor")
-            filename = dlg.ShowImportOtherFilesDialog(
-                const.ID_NIFTI_IMPORT, msg=_("Import anatomical labels")
-            )
-            filename = utils.decode(filename, const.FS_ENCODE)
+        if self.nav_status:
+            wx.MessageBox(_("Stop navigation before changing ACT."), _("InVesalius 3"))
+            return
+        if not self.trekker:
+            wx.MessageBox(_("Load FOD image before the ACT."), _("InVesalius 3"))
+            return
 
+        filename = dlg.ShowImportOtherFilesDialog(
+            const.ID_NIFTI_IMPORT, msg=_("Import anatomical labels")
+        )
+        filename = utils.decode(filename, const.FS_ENCODE)
+        if not filename:
+            return
+
+        Publisher.sendMessage("Begin busy cursor")
+        try:
             if not self.affine_vtk:
                 slic = sl.Slice()
-                self.affine, self.affine_vtk, img_shift = slic.get_world_to_invesalius_vtk_affine()
+                self.affine, self.affine_vtk = slic.get_world_to_invesalius_vtk_affine()[:2]
 
+            t_init = time.time()
+            msg = "Setting up ACT..."
+            self.tp = dlg.TractographyProgressWindow(msg)
             try:
-                t_init = time.time()
-                msg = "Setting up ACT..."
-                self.tp = dlg.TractographyProgressWindow(msg)
-
                 Publisher.sendMessage("Update status text in GUI", label=_("Busy"))
-                if filename:
-                    with ThreadPoolExecutor(max_workers=multiprocessing.cpu_count()) as exec:
-                        futures = [
-                            exec.submit(self.UpdateDialog, msg),
-                            exec.submit(self.ACTLoading, filename),
-                        ]
-                        done, not_done = wait(futures, return_when=FIRST_COMPLETED)
-                        self.tp.running = False
+                with ThreadPoolExecutor(max_workers=2) as exec:
+                    futures = [
+                        exec.submit(self.UpdateDialog, msg),
+                        exec.submit(self.ACTLoading, filename),
+                    ]
+                    wait(futures, return_when=FIRST_COMPLETED)
+                    self.tp.running = False
+                    act_seed_filter = futures[1].result()
+                if self.tp.error:
+                    raise RuntimeError(self.tp.error)
+            finally:
+                self.tp.running = False
+                self.tp.Close()
+                del self.tp
 
-                    t_end = time.time()
-                    print(f"Elapsed time - {t_end - t_init}")
-                    self.tp.Close()
-                    if self.tp.error:
-                        dlgg = GMD.GenericMessageDialog(
-                            None, self.tp.error, "Exception!", wx.OK | wx.ICON_ERROR
-                        )
-                        dlgg.ShowModal()
-                    del self.tp
-                    self.checkACT.Enable(True)
-                    self.checkACT.SetValue(True)
-                    Publisher.sendMessage("Update ACT data", data=self.act_data_arr)
-                    Publisher.sendMessage("Enable ACT", data=True)
-                    Publisher.sendMessage(
-                        "Update status text in GUI", label=_("Trekker ACT loaded")
-                    )
-                    wx.MessageBox(_("ACT Import successful"), _("InVesalius 3"))
-            except Exception:
-                Publisher.sendMessage(
-                    "Update status text in GUI", label=_("ACT initialization failed.")
-                )
-                wx.MessageBox(_("Unable to load ACT."), _("InVesalius 3"))
+            self.act_seed_filter = act_seed_filter
+            self.act_filename = filename
+            self.SetACTEnabled(True)
 
+            t_end = time.time()
+            print(f"Elapsed time - {t_end - t_init}")
+            self.checkACT.Enable(True)
+            self.checkACT.SetValue(True)
+            Publisher.sendMessage("Enable ACT", data=True)
+            Publisher.sendMessage("Update status text in GUI", label=_("Trekker ACT loaded"))
+            wx.MessageBox(_("ACT Import successful"), _("InVesalius 3"))
+        except Exception as error:
+            Publisher.sendMessage(
+                "Update status text in GUI", label=_("ACT initialization failed.")
+            )
+            self.checkACT.SetValue(self.act_enabled)
+            Publisher.sendMessage("Enable ACT", data=self.act_enabled)
+            with dlg.ErrorMessageBox(
+                wx.GetApp().GetTopWindow(), _("Unable to load ACT"), str(error)
+            ) as dialog:
+                dialog.ShowModal()
+        finally:
             Publisher.sendMessage("End busy cursor")
-        else:
-            wx.MessageBox(_("Load FOD image before the ACT."), _("InVesalius 3"))
 
     def ACTLoading(self, filename):
+        # Trekker 0.9 on Windows exits the process when its NIfTI reader receives gzip.
+        if sys.platform == "win32" and filename.lower().endswith(".gz"):
+            raise ValueError(
+                _(
+                    "This Trekker build requires uncompressed ACT (.nii). Uncompress it before importing."
+                )
+            )
         act_data = nb.squeeze_image(nb.load(filename))
         act_data = nb.as_closest_canonical(act_data)
         act_data.update_header()
-        self.act_data_arr = act_data.get_fdata()
-        # ACT rules should be as follows:
-        self.trekker.pathway_stop_at_entry(filename.encode("utf-8"), -1)  # outside
-        self.trekker.pathway_discard_if_ends_inside(filename.encode("utf-8"), 1)  # wm
-        self.trekker.pathway_discard_if_enters(filename.encode("utf-8"), 0)  # csf
+        return dti.prepare_act_seed_filter(act_data)
 
     def OnLoadParameters(self, event=None):
         import json
@@ -417,11 +473,11 @@ class InnerTaskPanel(wx.Panel):
                     self.trekker_cfg = json.load(json_file)
                 assert all(name in self.trekker_cfg for name in const.TREKKER_CONFIG)
                 if self.trekker:
-                    self.trekker, n_threads = dti.set_trekker_parameters(
+                    self.trekker, self.n_threads = dti.set_trekker_parameters(
                         self.trekker, self.trekker_cfg
                     )
                     Publisher.sendMessage("Update Trekker object", data=self.trekker)
-                    Publisher.sendMessage("Update number of threads", data=n_threads)
+                    Publisher.sendMessage("Update number of threads", data=self.n_threads)
 
                 Publisher.sendMessage("Update status text in GUI", label=_("Trekker config loaded"))
 
@@ -448,11 +504,18 @@ class InnerTaskPanel(wx.Panel):
             coord_flip = list(position[:3])
             coord_flip[1] = -coord_flip[1]
             dti.compute_and_visualize_tracts(
-                self.trekker, coord_flip, self.affine, self.affine_vtk, self.n_tracts
+                self.trekker,
+                coord_flip,
+                self.affine,
+                self.affine_vtk,
+                self.n_tracts,
+                self.n_threads,
             )
 
     def OnCloseProject(self):
         self.trekker = None
+        self.act_seed_filter = self.act_filename = None
+        self.act_enabled = False
         self.trekker_cfg = const.TREKKER_CONFIG
 
         self.checktracts.SetValue(False)
@@ -462,4 +525,6 @@ class InnerTaskPanel(wx.Panel):
 
         self.n_tracts = const.N_TRACTS
 
+        Publisher.sendMessage("Enable ACT", data=False)
+        Publisher.sendMessage("Update ACT data", data=None)
         Publisher.sendMessage("Remove tracts")

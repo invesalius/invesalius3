@@ -2062,6 +2062,7 @@ class NavigationPanel(wx.Panel):
             panel = panel.GetParent()
 
     def OnCloseProject(self):
+        self.navigation.StopNavigation()
         self.tracker.ResetTrackerFiducials()
         self.image.ResetImageFiducials()
 
@@ -2072,7 +2073,6 @@ class NavigationPanel(wx.Panel):
         Publisher.sendMessage("Disable style", style=const.SLICE_STATE_CROSS)
         # TODO: Reset camera initial focus
         Publisher.sendMessage("Reset cam clipping range")
-        self.navigation.StopNavigation()
         self.navigation.__init__(
             pedal_connector=self.pedal_connector, neuronavigation_api=self.neuronavigation_api
         )
@@ -3363,6 +3363,7 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
         Publisher.subscribe(self.OnCreateMarker, "Create marker")
         Publisher.subscribe(self.UpdateNavigationStatus, "Navigation status")
         Publisher.subscribe(self.UpdateSeedCoordinates, "Update tracts")
+        Publisher.subscribe(self.ResetSeedCoordinates, "Remove tracts")
         Publisher.subscribe(self.OnChangeCurrentSession, "Current session changed")
         Publisher.subscribe(self.UpdateMarker, "Update marker")
         Publisher.subscribe(self.UpdateMarkerOrientation, "Open marker orientation dialog")
@@ -3570,6 +3571,9 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
         coil_name=None,
     ):
         self.current_seed = coord_offset_w
+
+    def ResetSeedCoordinates(self, coil_name=None):
+        self.current_seed = 0, 0, 0
 
     def UpdateCortexMarker(self, CoGposition, CoGorientation):
         self.cortex_position_orientation = CoGposition + CoGorientation
