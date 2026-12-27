@@ -4,7 +4,21 @@ from unittest.mock import Mock
 import wx
 from vtkmodules.vtkRenderingCore import vtkRenderer, vtkRenderWindow
 
-from invesalius.gui.widgets.canvas_renderer import CanvasRendererCTX
+from invesalius.gui.widgets.canvas_renderer import CanvasEvent, CanvasRendererCTX, Ellipse
+
+
+def test_ctrl_drag_uses_second_ellipse_handle_as_radius():
+    ellipse = Ellipse(None, (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 3.0, 0.0))
+    viewer = SimpleNamespace(orientation="AXIAL", get_coordinate_cursor=lambda x, y: (x, y, 0.0))
+    event = CanvasEvent(
+        "mouse_move", ellipse.handler_2, (9, 5), viewer, vtkRenderer(), control_down=True
+    )
+
+    ellipse.handler_2.on_mouse_move(event)
+    ellipse.on_mouse_move(event)
+
+    assert ellipse.point2 == (0.0, 5.0, 0.0)
+    assert ellipse.point1 == (5.0, 0.0, 0.0)
 
 
 def test_overlay_hides_when_empty_and_crops_visible_content():
