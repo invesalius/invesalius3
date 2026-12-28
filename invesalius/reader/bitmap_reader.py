@@ -125,11 +125,9 @@ class BitmapFiles:
         self.bitmapfiles.append(bmp)
 
     def Sort(self, x):
-        c_re = re.compile("\d+")
-        if len(c_re.findall(x[6])) > 0:
-            return [int(i) for i in c_re.findall(x[6])]
-        else:
-            return [str(x[6])]
+        # names without numbers go last, python 3 can't compare int with str
+        numbers = [int(i) for i in re.findall(r"\d+", x[6])]
+        return (not numbers, numbers, x[6])
 
     def GetValues(self):
         bmpfile = self.bitmapfiles
