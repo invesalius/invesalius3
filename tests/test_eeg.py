@@ -8,7 +8,7 @@ from invesalius.data.eeg import EEGElectrode, EEGMontage
 
 
 def read_fiff_tags(path: Path):
-    """Read all sequential FIFF tags following the standard 4-byte padded format."""
+    """Read all sequential FIFF tags with no padding between them."""
     tags = []
     with path.open("rb") as stream:
         while True:
@@ -18,9 +18,6 @@ def read_fiff_tags(path: Path):
             kind, data_type, size, next_pos = struct.unpack(">4i", header)
             data = stream.read(size)
             assert len(data) == size, f"Premature EOF reading tag kind {kind}"
-            pad = (4 - size % 4) % 4
-            if pad:
-                stream.seek(pad, 1)
             tags.append((kind, data_type, size, next_pos, data))
     return tags
 
@@ -48,7 +45,7 @@ def test_eeg_electrode_validation():
         EEGElectrode(position=[0.0, 0.0, 0.0], label="Fz", colour=[1.5, 0.0, 0.0])
 
 
-def test_write_fiff_padding(tmp_path: Path):
+def test_write_fiff_no_padding(tmp_path: Path):
     fiff_file = tmp_path / "test_padding.fif"
     # Create tags with various payload lengths: 1, 2, 3, 4, 5, 6, 7, 8 bytes
     test_payloads = [
