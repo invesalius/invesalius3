@@ -703,6 +703,18 @@ class ButtonControlPanel(wx.Panel):
             dlg.MaskSelectionRequiredForDuplication()
 
 
+def _bind_list_shortcuts(ctrl, delete_selected):
+    def on_key_down(event):
+        key = event.GetKeyCode()
+        if key == wx.WXK_DELETE or (sys.platform == "darwin" and key == wx.WXK_BACK):
+            if ctrl.GetSelectedItemCount() and not event.IsAutoRepeat():
+                delete_selected(event)
+            return
+        handle_select_all(event)
+
+    ctrl.Bind(wx.EVT_KEY_DOWN, on_key_down)
+
+
 class InvListCtrl(wx.ListCtrl):
     def __init__(
         self,
@@ -819,8 +831,7 @@ class MasksListCtrlPanel(InvListCtrl):
 
     def __bind_events_wx(self):
         self.Bind(wx.EVT_LIST_END_LABEL_EDIT, self.OnEditLabel)
-        self.Bind(wx.EVT_KEY_DOWN, handle_select_all)
-        self.Bind(wx.EVT_KEY_UP, self.OnKeyEvent)
+        _bind_list_shortcuts(self, self.delete_mask)
         # TODO: fix right click dropdown menu
         # self.Bind(wx.EVT_LIST_ITEM_RIGHT_CLICK, self.on_mouse_right_click)
         self.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_selection_changed)
@@ -942,14 +953,6 @@ class MasksListCtrlPanel(InvListCtrl):
         selected_items = self.GetSelected()
         if selected_items:
             Publisher.sendMessage("Export masks to nifti", mask_indexes=selected_items)
-
-    def OnKeyEvent(self, event):
-        keycode = event.GetKeyCode()
-        # Delete key
-        if (sys.platform == "darwin") and (keycode == wx.WXK_BACK):
-            self.RemoveMasks()
-        elif keycode == wx.WXK_DELETE:
-            self.RemoveMasks()
 
     def RemoveMasks(self, selected_items=None):
         """
@@ -1681,8 +1684,7 @@ class SurfacesListCtrlPanel(InvListCtrl):
         self.Bind(wx.EVT_LIST_END_LABEL_EDIT, self.OnEditLabel)
         self.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_selection_changed)
         self.Bind(wx.EVT_LIST_ITEM_DESELECTED, self.on_selection_changed)
-        self.Bind(wx.EVT_KEY_DOWN, handle_select_all)
-        self.Bind(wx.EVT_KEY_UP, self.OnKeyEvent)
+        _bind_list_shortcuts(self, self.delete_surface)
         self.Bind(wx.EVT_LIST_ITEM_RIGHT_CLICK, self.on_mouse_right_click)
 
     def on_selection_changed(self, evt):
@@ -2043,14 +2045,6 @@ class SurfacesListCtrlPanel(InvListCtrl):
         # Show message box
         wx.MessageBox(message, _("Surface Properties"), wx.OK | wx.ICON_INFORMATION)
 
-    def OnKeyEvent(self, event):
-        keycode = event.GetKeyCode()
-        # Delete key
-        if (sys.platform == "darwin") and (keycode == wx.WXK_BACK):
-            self.RemoveSurfaces()
-        elif keycode == wx.WXK_DELETE:
-            self.RemoveSurfaces()
-
     def RemoveSurfaces(self, selected_items=None):
         """
         Remove item given its index.
@@ -2257,6 +2251,7 @@ class EEGElectrodePage(wx.Panel):
             navigation_on=navigation_on,
         )
         self.buttonctrl = EEGElectrodeButtonControlPanel(self, eeg_electrodes, self.listctrl)
+        _bind_list_shortcuts(self.listctrl, self.buttonctrl.OnDeleteSelected)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(self.listctrl, 1, wx.EXPAND | wx.ALL, 2)
@@ -2589,7 +2584,6 @@ class EEGElectrodeListCtrl(wx.ListCtrl):
             self.visibility_images.Add(wx.Bitmap(image.Scale(16, 16)))
         self.SetImageList(self.visibility_images, wx.IMAGE_LIST_SMALL)
         self.Bind(wx.EVT_LEFT_DOWN, self.OnLeftDown)
-        self.Bind(wx.EVT_KEY_DOWN, handle_select_all)
         self.Bind(wx.EVT_LIST_ITEM_SELECTED, self._on_selection_changed)
         self.Bind(wx.EVT_LIST_ITEM_DESELECTED, self._on_selection_changed)
 
