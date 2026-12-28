@@ -43,6 +43,7 @@ import invesalius.session as ses
 from invesalius import inv_paths
 from invesalius.data.slice_ import Slice
 from invesalius.gui import project_properties
+from invesalius.gui.data_notebook import EEGElectrodeListCtrl, InvListCtrl
 from invesalius.gui.interactive_shell import InteractiveShellFrame
 from invesalius.i18n import tr as _
 from invesalius.navigation.navigation import NavigationHub
@@ -245,24 +246,20 @@ class Frame(wx.Frame):
             event.Skip()
             return
 
-        # If the key is a move marker key, publish a message to move the marker,
-        # but only if we're not in a search field or shell
         if (
-            keycode in const.MOVEMENT_KEYCODES
-            and not self.edit_data_notebook_label
-            and not is_search_field
-            and not is_shell_focused
+            self.edit_data_notebook_label
+            or is_search_field
+            or is_shell_focused
+            or isinstance(focused, InvListCtrl | EEGElectrodeListCtrl)
         ):
+            event.Skip()
+            return
+
+        if keycode in const.MOVEMENT_KEYCODES and not event.CmdDown() and not event.ControlDown():
             Publisher.sendMessage("Move marker by keyboard", keycode=keycode)
             return
 
-        # Similarly with 'Del' key; publish a message to delete selected markers.
-        if (
-            keycode == wx.WXK_DELETE
-            and not self.edit_data_notebook_label
-            and not is_search_field
-            and not is_shell_focused
-        ):
+        if keycode == wx.WXK_DELETE:
             Publisher.sendMessage("Delete selected markers")
             return
 

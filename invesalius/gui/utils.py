@@ -17,6 +17,7 @@
 #    detalhes.
 # --------------------------------------------------------------------
 import logging
+from functools import wraps
 from typing import TYPE_CHECKING
 
 import wx
@@ -30,7 +31,16 @@ from invesalius.error_handling import (
 )
 
 # Re-export the functions from error_handling for backward compatibility
-__all__ = ["show_message", "show_info", "show_warning", "show_error", "show_question"]
+__all__ = [
+    "call_after_once",
+    "select_all_items",
+    "handle_select_all",
+    "show_message",
+    "show_info",
+    "show_warning",
+    "show_error",
+    "show_question",
+]
 
 
 # Add these functions to make it easier to migrate existing code
@@ -71,3 +81,34 @@ if TYPE_CHECKING:
 def calc_width_needed(widget: "wx.Window", num_chars: int) -> int:
     width, height = widget.GetTextExtent("M" * num_chars)
     return width
+
+
+def call_after_once(method):
+    """Queue a parameterless wx.Window method once per instance until it runs."""
+    pending = set()
+
+    def run(window):
+        pending.remove(window)
+        if window and not window.IsBeingDeleted():
+            method(window)
+
+    @wraps(method)
+    def schedule(window):
+        if window not in pending:
+            pending.add(window)
+            wx.CallAfter(run, window)
+
+    return schedule
+
+
+def select_all_items(ctrl, select=True):
+    state = wx.LIST_STATE_SELECTED
+    ctrl.SetItemState(-1, state if select else 0, state)
+
+
+def handle_select_all(evt):
+    """Handle Ctrl+A (Cmd+A on macOS) and pass other keys to the control."""
+    if evt.CmdDown() and evt.GetKeyCode() == ord("A") and not evt.ShiftDown() and not evt.AltDown():
+        select_all_items(evt.GetEventObject())
+    else:
+        evt.Skip()

@@ -37,6 +37,7 @@ import invesalius.gui.dialogs as dlg
 import invesalius.session as ses
 from invesalius import inv_paths
 from invesalius.data.eeg import EEGMontage
+from invesalius.gui.utils import call_after_once, handle_select_all, select_all_items
 from invesalius.i18n import tr as _
 from invesalius.navigation.eeg_electrodes import EEGElectrodeManager
 from invesalius.project import Project
@@ -702,6 +703,18 @@ class ButtonControlPanel(wx.Panel):
             dlg.MaskSelectionRequiredForDuplication()
 
 
+def _bind_list_shortcuts(ctrl, delete_selected):
+    def on_key_down(event):
+        key = event.GetKeyCode()
+        if key == wx.WXK_DELETE or (sys.platform == "darwin" and key == wx.WXK_BACK):
+            if ctrl.GetSelectedItemCount() and not event.IsAutoRepeat():
+                delete_selected(event)
+            return
+        handle_select_all(event)
+
+    ctrl.Bind(wx.EVT_KEY_DOWN, on_key_down)
+
+
 class InvListCtrl(wx.ListCtrl):
     def __init__(
         self,
@@ -818,7 +831,7 @@ class MasksListCtrlPanel(InvListCtrl):
 
     def __bind_events_wx(self):
         self.Bind(wx.EVT_LIST_END_LABEL_EDIT, self.OnEditLabel)
-        self.Bind(wx.EVT_KEY_UP, self.OnKeyEvent)
+        _bind_list_shortcuts(self, self.delete_mask)
         # TODO: fix right click dropdown menu
         # self.Bind(wx.EVT_LIST_ITEM_RIGHT_CLICK, self.on_mouse_right_click)
         self.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_selection_changed)
@@ -846,9 +859,13 @@ class MasksListCtrlPanel(InvListCtrl):
         self.Bind(wx.EVT_LIST_ITEM_DESELECTED, self.on_selection_changed)
 
     def on_selection_changed(self, evt):
-        """Handle selection changes in the mask list"""
-        # Authoritatively switch the current mask when selection changes in the list.
-        # This ensures 3D preview and project state stay in sync with list highlight.
+        evt.Skip()
+        self._apply_mask_selection()
+
+    @call_after_once
+    def _apply_mask_selection(self):
+        if self.GetSelectedItemCount() != 1:
+            return
         selected_indices = self.GetSelected()
         if len(selected_indices) == 1:
             global_idx = selected_indices[0]
@@ -861,9 +878,6 @@ class MasksListCtrlPanel(InvListCtrl):
                 Publisher.sendMessage("Update mask selection state", category=self.category)
             mask = Project().mask_dict[global_idx]
             Publisher.sendMessage("Switch active image by label", label=mask.derived_from)
-
-        if evt:
-            evt.Skip()
 
     def on_mouse_right_click(self, event):
         start_idx = 1
@@ -939,14 +953,6 @@ class MasksListCtrlPanel(InvListCtrl):
         selected_items = self.GetSelected()
         if selected_items:
             Publisher.sendMessage("Export masks to nifti", mask_indexes=selected_items)
-
-    def OnKeyEvent(self, event):
-        keycode = event.GetKeyCode()
-        # Delete key
-        if (sys.platform == "darwin") and (keycode == wx.WXK_BACK):
-            self.RemoveMasks()
-        elif keycode == wx.WXK_DELETE:
-            self.RemoveMasks()
 
     def RemoveMasks(self, selected_items=None):
         """
@@ -1309,11 +1315,7 @@ class SurfacePage(wx.Panel):
 
         listctrl = self.categories[category]["list"]
 
-        for local_pos in listctrl.surface_list_index.values():
-            if select_all:
-                listctrl.SetItemState(local_pos, wx.LIST_STATE_SELECTED, wx.LIST_STATE_SELECTED)
-            else:
-                listctrl.SetItemState(local_pos, 0, wx.LIST_STATE_SELECTED)
+        select_all_items(listctrl, select_all)
 
     def update_select_all_checkbox(self, category):
         """Update the select all checkbox state based on current selection"""
@@ -1328,7 +1330,7 @@ class SurfacePage(wx.Panel):
             select_all_cb.Set3StateValue(wx.CHK_UNCHECKED)
             return
 
-        selected_items = len(listctrl.GetSelected())
+        selected_items = listctrl.GetSelectedItemCount()
 
         if selected_items == 0:
             select_all_cb.Set3StateValue(wx.CHK_UNCHECKED)
@@ -1682,13 +1684,16 @@ class SurfacesListCtrlPanel(InvListCtrl):
         self.Bind(wx.EVT_LIST_END_LABEL_EDIT, self.OnEditLabel)
         self.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_selection_changed)
         self.Bind(wx.EVT_LIST_ITEM_DESELECTED, self.on_selection_changed)
-        self.Bind(wx.EVT_KEY_UP, self.OnKeyEvent)
+        _bind_list_shortcuts(self, self.delete_surface)
         self.Bind(wx.EVT_LIST_ITEM_RIGHT_CLICK, self.on_mouse_right_click)
 
     def on_selection_changed(self, evt):
+        evt.Skip()
+        self._update_select_all()
+
+    @call_after_once
+    def _update_select_all(self):
         Publisher.sendMessage("Update surface select all checkbox", category=self.category)
-        if evt:
-            evt.Skip()
 
     def on_mouse_right_click(self, event):
         start_idx = 1
@@ -2040,14 +2045,6 @@ class SurfacesListCtrlPanel(InvListCtrl):
         # Show message box
         wx.MessageBox(message, _("Surface Properties"), wx.OK | wx.ICON_INFORMATION)
 
-    def OnKeyEvent(self, event):
-        keycode = event.GetKeyCode()
-        # Delete key
-        if (sys.platform == "darwin") and (keycode == wx.WXK_BACK):
-            self.RemoveSurfaces()
-        elif keycode == wx.WXK_DELETE:
-            self.RemoveSurfaces()
-
     def RemoveSurfaces(self, selected_items=None):
         """
         Remove item given its index.
@@ -2254,6 +2251,7 @@ class EEGElectrodePage(wx.Panel):
             navigation_on=navigation_on,
         )
         self.buttonctrl = EEGElectrodeButtonControlPanel(self, eeg_electrodes, self.listctrl)
+        _bind_list_shortcuts(self.listctrl, self.buttonctrl.OnDeleteSelected)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(self.listctrl, 1, wx.EXPAND | wx.ALL, 2)
@@ -2408,8 +2406,12 @@ class EEGElectrodeButtonControlPanel(wx.Panel):
         self.labels_button.SetToolTip(tooltip)
 
     def OnSelectionChanged(self, evt):
-        self.UpdateButtons()
         evt.Skip()
+        self._update_selection_buttons()
+
+    @call_after_once
+    def _update_selection_buttons(self):
+        self.UpdateButtons()
 
     def OnDeleteSelected(self, _evt):
         electrodes = self.listctrl.GetSelectedElectrodes()
@@ -2582,9 +2584,8 @@ class EEGElectrodeListCtrl(wx.ListCtrl):
             self.visibility_images.Add(wx.Bitmap(image.Scale(16, 16)))
         self.SetImageList(self.visibility_images, wx.IMAGE_LIST_SMALL)
         self.Bind(wx.EVT_LEFT_DOWN, self.OnLeftDown)
-        self.Bind(wx.EVT_KEY_DOWN, self.OnKeyDown)
-        self.Bind(wx.EVT_LIST_ITEM_SELECTED, self.OnItemSelected)
-        self.Bind(wx.EVT_LIST_ITEM_DESELECTED, self.OnItemDeselected)
+        self.Bind(wx.EVT_LIST_ITEM_SELECTED, self._on_selection_changed)
+        self.Bind(wx.EVT_LIST_ITEM_DESELECTED, self._on_selection_changed)
 
         self.Bind(wx.EVT_LIST_ITEM_RIGHT_CLICK, self.OnItemRightClick)
         self.Bind(wx.EVT_CONTEXT_MENU, self.OnContextMenu)
@@ -2686,12 +2687,6 @@ class EEGElectrodeListCtrl(wx.ListCtrl):
         if self.highlighted_electrode_uuid not in self.electrode_uuids:
             self._ClearHighlight()
 
-    def OnKeyDown(self, evt):
-        if evt.CmdDown() and evt.GetKeyCode() == ord("A"):
-            self.SetItemState(-1, wx.LIST_STATE_SELECTED, wx.LIST_STATE_SELECTED)
-            return
-        evt.Skip()
-
     def _GetElectrode(self, row):
         if not 0 <= row < len(self.electrode_uuids):
             return None
@@ -2721,24 +2716,26 @@ class EEGElectrodeListCtrl(wx.ListCtrl):
         if self.navigation_on:
             self._ClearHighlight()
 
-    def OnItemSelected(self, evt):
-        if not self._refreshing and not self.navigation_on:
-            electrode = self._GetElectrode(evt.GetIndex())
-            if electrode is not None:
-                Publisher.sendMessage(
-                    "Highlight EEG electrode", electrode_uuid=electrode.electrode_uuid
-                )
-                self.highlighted_electrode_uuid = electrode.electrode_uuid
+    def _on_selection_changed(self, evt):
         evt.Skip()
+        if not self._refreshing:
+            self._update_highlight()
 
-    def OnItemDeselected(self, evt):
+    @call_after_once
+    def _update_highlight(self):
         if self._refreshing:
-            evt.Skip()
             return
-        electrode = self._GetElectrode(evt.GetIndex())
-        if electrode is not None and electrode.electrode_uuid == self.highlighted_electrode_uuid:
+        row = self.GetFocusedItem()
+        if row == wx.NOT_FOUND or not self.IsSelected(row):
+            row = self.GetFirstSelected()
+        electrode = self._GetElectrode(row)
+        if self.navigation_on or electrode is None:
             self._ClearHighlight()
-        evt.Skip()
+        elif electrode.electrode_uuid != self.highlighted_electrode_uuid:
+            Publisher.sendMessage(
+                "Highlight EEG electrode", electrode_uuid=electrode.electrode_uuid
+            )
+            self.highlighted_electrode_uuid = electrode.electrode_uuid
 
     def _ClearHighlight(self):
         if self.highlighted_electrode_uuid is None:
