@@ -482,6 +482,8 @@ class Slice(metaclass=utils.Singleton):
         self.to_show_aux = ""
 
         Publisher.sendMessage("Select first item from slice menu")
+        Publisher.sendMessage("Enable undo", value=False)
+        Publisher.sendMessage("Enable redo", value=False)
 
     def __set_current_mask_threshold_limits(self, threshold_range):
         thresh_min = threshold_range[0]
@@ -2088,6 +2090,8 @@ class Slice(metaclass=utils.Singleton):
         Publisher.sendMessage("Reload actual slice")
 
     def __undo_edition(self):
+        if self.current_mask is None:
+            return
         buffer_slices = self.buffer_slices
         actual_slices = {
             "AXIAL": buffer_slices["AXIAL"].index,
@@ -2102,6 +2106,8 @@ class Slice(metaclass=utils.Singleton):
         Publisher.sendMessage("Reload actual slice")
 
     def __redo_edition(self):
+        if self.current_mask is None:
+            return
         buffer_slices = self.buffer_slices
         actual_slices = {
             "AXIAL": buffer_slices["AXIAL"].index,
