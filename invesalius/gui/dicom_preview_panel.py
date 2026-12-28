@@ -29,7 +29,6 @@ from vtkmodules.vtkImagingCore import vtkImageFlip
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleImage
 from vtkmodules.vtkIOImage import vtkPNGReader
 from vtkmodules.vtkRenderingCore import vtkImageActor, vtkRenderer
-from vtkmodules.wx.wxVTKRenderWindowInteractor import wxVTKRenderWindowInteractor
 
 import invesalius.constants as const
 import invesalius.data.vtk_utils as vtku
@@ -37,6 +36,7 @@ import invesalius.reader.dicom_reader as dicom_reader
 import invesalius.utils as utils
 from invesalius.data import converters, imagedata_utils
 from invesalius.gui.widgets.canvas_renderer import CanvasRendererCTX
+from invesalius.gui.widgets.render_window import wxVTKRenderWindowInteractor
 from invesalius.i18n import tr as _
 from invesalius.pubsub import pub as Publisher
 

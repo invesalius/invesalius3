@@ -62,7 +62,6 @@ from vtkmodules.vtkRenderingCore import (
     vtkRenderer,
     vtkWindowToImageFilter,
 )
-from vtkmodules.wx.wxVTKRenderWindowInteractor import wxVTKRenderWindowInteractor
 
 import invesalius.constants as const
 import invesalius.data.styles_3d as styles
@@ -75,6 +74,7 @@ from invesalius.data.actor_factory import ActorFactory
 from invesalius.data.markers.surface_geometry import SurfaceGeometry
 from invesalius.data.ruler_volume import GenericLeftRulerVolume
 from invesalius.gui.widgets.canvas_renderer import CanvasRendererCTX
+from invesalius.gui.widgets.render_window import wxVTKRenderWindowInteractor
 from invesalius.i18n import tr as _
 from invesalius.pubsub import pub as Publisher
 

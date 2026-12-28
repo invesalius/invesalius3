@@ -40,8 +40,8 @@ from vtkmodules.vtkCommonDataModel import vtkRectf, vtkTable
 from vtkmodules.vtkRenderingContext2D import vtkPen
 from vtkmodules.vtkRenderingCore import vtkTextActor
 from vtkmodules.vtkViewsContext2D import vtkContextView
-from vtkmodules.wx.wxVTKRenderWindowInteractor import wxVTKRenderWindowInteractor
 
+from invesalius.gui.widgets.render_window import wxVTKRenderWindowInteractor
 from invesalius.i18n import tr as _
 
 

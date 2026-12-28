@@ -44,7 +44,6 @@ from vtkmodules.vtkRenderingCore import (
     vtkWindowToImageFilter,
     vtkWorldPointPicker,
 )
-from vtkmodules.wx.wxVTKRenderWindowInteractor import wxVTKRenderWindowInteractor
 
 import invesalius.constants as const
 import invesalius.data.cursor_actors as ca
@@ -60,6 +59,7 @@ from invesalius.data.ruler import GenericLeftRuler
 from invesalius.data.visualization.marker_visualizer import MarkerHighlightX
 from invesalius.gui.widgets.canvas_renderer import CanvasRendererCTX
 from invesalius.gui.widgets.inv_spinctrl import InvFloatSpinCtrl, InvSpinCtrl
+from invesalius.gui.widgets.render_window import wxVTKRenderWindowInteractor
 from invesalius.i18n import tr as _
 from invesalius.pubsub import pub as Publisher
 

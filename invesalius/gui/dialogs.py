@@ -82,7 +82,6 @@ from vtkmodules.vtkRenderingCore import (
     vtkRenderer,
 )
 from vtkmodules.vtkRenderingFreeType import vtkVectorText
-from vtkmodules.wx.wxVTKRenderWindowInteractor import wxVTKRenderWindowInteractor
 from wx.adv import AboutBox, AboutDialogInfo, BitmapComboBox
 from wx.lib import masked
 from wx.lib.wordwrap import wordwrap
@@ -103,6 +102,7 @@ from invesalius.gui.utils import calc_width_needed
 from invesalius.gui.widgets.clut_imagedata import EVT_CLUT_NODE_CHANGED, CLUTImageDataWidget
 from invesalius.gui.widgets.fiducial_buttons import OrderedFiducialButtons
 from invesalius.gui.widgets.inv_spinctrl import InvFloatSpinCtrl, InvSpinCtrl
+from invesalius.gui.widgets.render_window import wxVTKRenderWindowInteractor
 from invesalius.i18n import tr as _
 from invesalius.math_utils import inner1d
 from invesalius.navigation.fiducial_sides import EarCheck, ear_order, scanner_affine
