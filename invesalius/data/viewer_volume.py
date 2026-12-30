@@ -1677,7 +1677,7 @@ class Viewer(wx.Panel):
         self.interactor.Render()
 
     def _export_surface(self, filename, filetype):
-        fileprefix = filename.split(".")[-2]
+        fileprefix = os.path.splitext(filename)[0]
         renwin = self.interactor.GetRenderWindow()
 
         self.ChangeRenderOrderToExportFile()
