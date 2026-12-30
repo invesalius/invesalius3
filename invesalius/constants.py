@@ -459,8 +459,8 @@ RAYCASTING_FILES = {
 
 
 RAYCASTING_TYPES = [
-    _(filename.name.split(".")[0])
-    for filename in inv_paths.USER_RAYCASTING_PRESETS_DIRECTORY.glob("*")
+    _(filename.stem)
+    for filename in inv_paths.USER_RAYCASTING_PRESETS_DIRECTORY.glob("*.plist")
     if filename.is_file()
 ]
 RAYCASTING_TYPES += RAYCASTING_FILES.keys()
