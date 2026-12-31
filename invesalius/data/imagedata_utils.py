@@ -430,7 +430,7 @@ def dcm2memmap(files, slice_size, orientation, resolution_percentage):
     temp_fd, temp_file = tempfile.mkstemp()
 
     if orientation == "SAGITTAL":
-        shape = slice_size[0], slice_size[1], len(files)
+        shape = slice_size[1], slice_size[0], len(files)
     elif orientation == "CORONAL":
         shape = slice_size[1], len(files), slice_size[0]
     else:

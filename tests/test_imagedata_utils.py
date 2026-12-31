@@ -55,3 +55,23 @@ def test_world_conversion_needs_a_loaded_matrix(monkeypatch):
         None,
         None,
     )
+
+
+def test_dcm2memmap_sagittal_non_square(monkeypatch):
+    # 3 slices of 4 rows by 6 columns, with every pixel different.
+    images = np.arange(3 * 4 * 6, dtype=np.int16).reshape(3, 4, 6)
+
+    def fake_read_slice(filename, resolution_percentage):
+        return images[filename]
+
+    def fake_show_progress(number_of_filters):
+        return lambda value, label: None
+
+    monkeypatch.setattr(imagedata_utils, "read_dcm_slice_as_np2", fake_read_slice)
+    monkeypatch.setattr(imagedata_utils.vtk_utils, "ShowProgress", fake_show_progress)
+
+    matrix, _, _ = imagedata_utils.dcm2memmap([0, 1, 2], (6, 4), "SAGITTAL", 1.0)
+
+    assert matrix.shape == (4, 6, 3)
+    for n in range(3):
+        np.testing.assert_array_equal(matrix[:, :, n], images[n][::-1])
