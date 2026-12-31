@@ -353,7 +353,7 @@ def bitmap2memmap(files, slice_size, orientation, spacing, resolution_percentage
             image_as_array,
             spacing=spacing,
             slice_number=1,
-            orientation=orientation.upper(),
+            orientation="AXIAL" if resolution_percentage != 1.0 else orientation.upper(),
         )
 
         if resolution_percentage != 1.0:
@@ -371,7 +371,14 @@ def bitmap2memmap(files, slice_size, orientation, spacing, resolution_percentage
             )
 
             if not (first_resample_entry):
-                shape = shape[0], yx_shape[0], yx_shape[1]
+                height, width = yx_shape
+
+                if orientation == "CORONAL":
+                    shape = (height, len(files), width)
+                elif orientation == "SAGITTAL":
+                    shape = (height, width, len(files))
+                else:
+                    shape = (len(files), height, width)
                 matrix = np.memmap(temp_file, mode="w+", dtype="int16", shape=shape)
                 first_resample_entry = True
 
