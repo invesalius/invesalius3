@@ -238,9 +238,18 @@ def SelectLargestPart(polydata: vtkPolyData) -> vtkPolyData:
     )
     conn.Update()
 
-    result = vtkPolyData()
-    result.DeepCopy(conn.GetOutput())
-    return result
+    return RemoveUnusedPoints(conn.GetOutput())
+
+
+def RemoveUnusedPoints(polydata: vtkPolyData) -> vtkPolyData:
+    """
+    Return a copy of the polydata without the points that no cell uses.
+    """
+    clean = vtkCleanPolyData()
+    clean.SetInputData(polydata)
+    clean.PointMergingOff()
+    clean.Update()
+    return clean.GetOutput()
 
 
 def SplitDisconectedParts(polydata: vtkPolyData) -> List[vtkPolyData]:
@@ -267,10 +276,7 @@ def SplitDisconectedParts(polydata: vtkPolyData) -> List[vtkPolyData]:
         conn.AddSpecifiedRegion(region)
         conn.Update()
 
-        p = vtkPolyData()
-        p.DeepCopy(conn.GetOutput())
-
-        polydata_collection.append(p)
+        polydata_collection.append(RemoveUnusedPoints(conn.GetOutput()))
         if progress:
             UpdateProgress(region, _("Splitting disconnected regions..."))
 
