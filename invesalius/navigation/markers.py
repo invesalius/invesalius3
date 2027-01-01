@@ -34,6 +34,7 @@ class MarkersControl(metaclass=Singleton):
         self.nav_status = False
         self.navigation = navigation
         self.transformator = MarkerTransformator()
+        self._delete_undo_stack: List[List[dict]] = []
 
     def SaveState(self) -> None:
         state = [marker.to_dict() for marker in self.list]
@@ -98,6 +99,9 @@ class MarkersControl(metaclass=Singleton):
     #       currently not be used outside this class.
     def DeleteMarker(self, marker_id: int, render: bool = True) -> None:
         marker = self.list[marker_id]
+        if render:
+            self._delete_undo_stack.append([marker.to_dict()])
+
         if marker.is_target:
             self.UnsetTarget(marker_id)
         if marker.is_point_of_interest:
@@ -118,8 +122,13 @@ class MarkersControl(metaclass=Singleton):
             Publisher.sendMessage("Redraw MEP mapping")
 
     def DeleteMultiple(self, marker_ids: List[int]) -> None:
+        if not marker_ids:
+            return
+
+        sorted_ids = sorted(marker_ids, reverse=True)
+        self._delete_undo_stack.append([self.list[m_id].to_dict() for m_id in sorted_ids])
         markers = []
-        for m_id in sorted(marker_ids, reverse=True):
+        for m_id in sorted_ids:
             markers.append(self.list[m_id])
             self.DeleteMarker(m_id, render=False)
 
@@ -129,6 +138,20 @@ class MarkersControl(metaclass=Singleton):
             m.marker_id = idx
 
         self.SaveState()
+
+    def UndoDelete(self) -> bool:
+        if not self._delete_undo_stack:
+            return False
+
+        snapshot = self._delete_undo_stack.pop()
+        for d in reversed(snapshot):
+            marker = Marker().from_dict(d)
+            if any(existing.is_target for existing in self.list):
+                marker.is_target = False
+            self.AddMarker(marker, render=True)
+
+        self.SaveState()
+        return True
 
     def SetTarget(self, marker_id: int, check_for_previous: bool = True) -> None:
         marker = self.list[marker_id]
