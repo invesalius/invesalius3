@@ -681,12 +681,13 @@ class NavigationView:
             self.UpdateRender()
 
     def SetTargetMode(self, enabled=False):
-        if self.target_coord is None:
-            return
         if enabled:
+            if self.target_coord is None:
+                return
             self.EnableTargetMode(self.scene)
         else:
-            self.DisableTargetMode(self.scene)
+            for scene in self.scenes:
+                self.DisableTargetMode(scene)
 
     def OnUpdateCoilPoses(self, m_imgs, coords):
         for scene in self.scenes:

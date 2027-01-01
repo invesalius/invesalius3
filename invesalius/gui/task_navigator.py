@@ -2746,6 +2746,13 @@ class ControlPanel(wx.Panel):
 
     def UnsetTarget(self, marker):
         self.target_selected = False
+        if self.target_mode_button.GetValue():
+            self.PressTargetModeButton(False)
+        else:
+            Publisher.sendMessage("Set target mode", enabled=False)
+        self.UpdateToggleButton(self.lock_to_target_button, False)
+        self.EnableToggleButton(self.lock_to_target_button, False)
+        self.navigation.SetLockToTarget(False)
         self.UpdateTargetButton()
 
     def SetTarget(self, marker):
@@ -2858,8 +2865,11 @@ class ControlPanel(wx.Panel):
         )
         self.UpdateToggleButton(self.track_object_button, pressed)
         Publisher.sendMessage("Track object", enabled=pressed)
-        if not pressed and self.target_mode_button.GetValue():
-            Publisher.sendMessage("Press target mode button", pressed=False)
+        if not pressed:
+            if self.target_mode_button.GetValue():
+                Publisher.sendMessage("Press target mode button", pressed=False)
+            else:
+                Publisher.sendMessage("Set target mode", enabled=False)
 
         # Automatically press or unpress 'Show coil' and 'Show probe' button.
         Publisher.sendMessage("Press show-coil button", pressed=pressed)
@@ -3027,6 +3037,8 @@ class ControlPanel(wx.Panel):
 
         self.UpdateToggleButton(self.target_mode_button, pressed)
         self.OnTargetButton()
+        if not pressed:
+            self.UpdateTargetButton()
 
     def OnTargetButton(self, evt=None):
         pressed = self.target_mode_button.GetValue()
