@@ -21,6 +21,7 @@ import plistlib
 import weakref
 
 from vtkmodules.util import numpy_support
+from vtkmodules.vtkCommonCore import vtkVersion
 from vtkmodules.vtkCommonDataModel import vtkPiecewiseFunction, vtkPlane
 from vtkmodules.vtkFiltersSources import vtkPlaneSource
 from vtkmodules.vtkImagingCore import vtkImageFlip, vtkImageShiftScale
@@ -122,6 +123,7 @@ class Volume:
         self.image = None
         self.loaded_image = 0
         self.to_reload = False
+        self.ambient_occlusion_enabled = False
         self.__bind_events()
 
     def __bind_events(self):
@@ -141,6 +143,7 @@ class Volume:
 
         Publisher.subscribe(self.OnFlipVolume, "Flip volume")
         Publisher.subscribe(self.OnSwapVolumeAxes, "Swap volume axes")
+        Publisher.subscribe(self.OnSetAmbientOcclusion, "Set volume ambient occlusion")
 
     def ResetRayCasting(self):
         if self.exist:
@@ -505,7 +508,7 @@ class Volume:
             self.config["backgroundColorBlueComponent"] = colour[2] * 255
 
     def SetShading(self):
-        if self.config["useShading"]:
+        if self.config["useShading"] or self.ambient_occlusion_enabled:
             self.volume_properties.ShadeOn()
         else:
             self.volume_properties.ShadeOff()
@@ -515,6 +518,37 @@ class Volume:
         self.volume_properties.SetDiffuse(shading["diffuse"])
         self.volume_properties.SetSpecular(shading["specular"])
         self.volume_properties.SetSpecularPower(shading["specularPower"])
+
+    def ApplyAmbientOcclusion(self, enabled=False):
+        """Apply or disable VTK 9+ volumetric ambient occlusion on the GPU mapper."""
+        self.ambient_occlusion_enabled = bool(enabled)
+        mapper = getattr(self, "volume_mapper", None)
+        props = getattr(self, "volume_properties", None)
+        if mapper is None or props is None:
+            return False
+
+        if vtkVersion.GetVTKMajorVersion() < 9:
+            return False
+
+        if not hasattr(mapper, "SetGlobalIlluminationReach"):
+            return False
+
+        if enabled:
+            mapper.SetGlobalIlluminationReach(0.5)
+            if hasattr(mapper, "SetVolumetricScatteringBlending"):
+                mapper.SetVolumetricScatteringBlending(1.0)
+            props.ShadeOn()
+        else:
+            mapper.SetGlobalIlluminationReach(0.0)
+            if hasattr(mapper, "SetVolumetricScatteringBlending"):
+                mapper.SetVolumetricScatteringBlending(0.0)
+            if self.config:
+                self.SetShading()
+        return True
+
+    def OnSetAmbientOcclusion(self, enabled=False):
+        if self.ApplyAmbientOcclusion(enabled=enabled):
+            Publisher.sendMessage("Render volume viewer")
 
     def SetTypeRaycasting(self):
         if self.volume_mapper.IsA("vtkFixedPointVolumeRayCastMapper") or self.volume_mapper.IsA(
@@ -682,6 +716,7 @@ class Volume:
         self.volume_properties = volume_properties
 
         self.SetShading()
+        self.ApplyAmbientOcclusion(enabled=session.GetConfig("ssao_enabled", False))
 
         volume = vtkVolume()
         volume.SetMapper(volume_mapper)
