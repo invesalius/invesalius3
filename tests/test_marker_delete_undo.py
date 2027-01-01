@@ -76,3 +76,24 @@ def test_undo_delete_empty_stack(monkeypatch):
     control = make_control(monkeypatch, [])
 
     assert control.UndoDelete() is False
+
+
+def test_undo_deleted_target_preserves_current_target(monkeypatch):
+    control = make_control(
+        monkeypatch,
+        [Marker(label="A", is_target=True), Marker(label="B")],
+    )
+    control.navigation = type("Navigation", (), {"UnsetTarget": lambda self: None})()
+
+    control.DeleteMarker(0)
+    control.list[0].is_target = True
+
+    assert control.UndoDelete() is True
+
+    marker_a = next(marker for marker in control.list if marker.label == "A")
+    marker_b = next(marker for marker in control.list if marker.label == "B")
+    assert marker_a.label == "A"
+    assert marker_a.is_target is False
+    assert marker_b.label == "B"
+    assert marker_b.is_target is True
+    assert sum(marker.is_target for marker in control.list) == 1

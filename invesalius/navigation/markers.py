@@ -146,6 +146,8 @@ class MarkersControl(metaclass=Singleton):
         snapshot = self._delete_undo_stack.pop()
         for d in reversed(snapshot):
             marker = Marker().from_dict(d)
+            if any(existing.is_target for existing in self.list):
+                marker.is_target = False
             self.AddMarker(marker, render=True)
 
         self.SaveState()
