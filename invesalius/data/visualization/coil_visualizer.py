@@ -127,16 +127,20 @@ class CoilVisualizer:
         self.is_navigating = nav_status
 
     def ShowCoil(self, state, coil_name=None):
+        target_visibility = None
         if coil_name is None:  # Show/hide all coils
             for coil in self.coils.values():
                 coil["actor"].SetVisibility(state)
                 coil["center_actor"].SetVisibility(True)  # Always show the center donut actor
+            target_visibility = bool(state)
 
         elif (coil := self.coils.get(coil_name, None)) is not None:
             # Just toggle the visibility when dealing with specific coils
             new_state = not coil["actor"].GetVisibility()
             coil["actor"].SetVisibility(new_state)
             coil["center_actor"].SetVisibility(True)  # Always show the center donut actor
+            if coil_name == self.target_model_coil_name:
+                target_visibility = bool(new_state)
 
             # If all coils are hidden/shown, update the color of Show-coil button
             coils_visible = [coil["actor"].GetVisibility() for coil in self.coils.values()]
@@ -145,9 +149,9 @@ class CoilVisualizer:
             elif all(coils_visible):  # all coils are shown
                 Publisher.sendMessage("Press show-coil button", pressed=True)
 
-        if self.target_coil_actor is not None:
-            self.last_target_coil_visibility = state
-            self.target_coil_actor.SetVisibility(state)
+        if target_visibility is not None and self.target_coil_actor is not None:
+            self.last_target_coil_visibility = target_visibility
+            self.target_coil_actor.SetVisibility(target_visibility)
 
         if not self.is_navigating:
             Publisher.sendMessage("Render volume viewer")
