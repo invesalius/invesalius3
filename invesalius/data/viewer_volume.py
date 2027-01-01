@@ -993,9 +993,11 @@ class Viewer(wx.Panel):
             if self.on_wl:
                 self.text.Show()
 
-            # Disable SSAO when volume rendering is shown (SSAO is only for surfaces)
-            if self.ssao_enabled:
-                self._DisableSSAO()
+            # Surface vtkSSAOPass interferes with GPU raycasting depth; switch to volume AO
+            if self.ssao_enabled and self.ssao_pass is not None:
+                self.ren.SetPass(None)
+                self.ssao_pass = None
+                Publisher.sendMessage("Set volume ambient occlusion", enabled=True)
 
     def OnHideRaycasting(self):
         self.raycasting_volume = False
@@ -1098,9 +1100,11 @@ class Viewer(wx.Panel):
         # self._to_show_ball += 1
         # self._check_and_set_ball_visibility()
 
-        # Disable SSAO when volume rendering is loaded (SSAO is only for surfaces)
-        if self.ssao_enabled:
-            self._DisableSSAO()
+        # Surface vtkSSAOPass interferes with GPU raycasting depth; switch to volume AO
+        if self.ssao_enabled and self.ssao_pass is not None:
+            self.ren.SetPass(None)
+            self.ssao_pass = None
+            Publisher.sendMessage("Set volume ambient occlusion", enabled=True)
 
         self.light = self.ren.GetLights().GetNextItem()
 
@@ -1442,10 +1446,27 @@ class Viewer(wx.Panel):
     def AppendActor(self, actor):
         self.ren.AddActor(actor)
 
+    def _is_ssao_supported(self):
+        from vtkmodules.vtkCommonCore import vtkVersion
+
+        return vtkVersion.GetVTKMajorVersion() >= 9
+
     def _EnableSSAO(self):
         if self._disposed:
             return
         if self.ssao_enabled:
+            return
+
+        if not self._is_ssao_supported():
+            wx.MessageBox(
+                _(
+                    "Ambient occlusion (SSAO) requires VTK 9 or newer and cannot be "
+                    "activated with the installed VTK version."
+                ),
+                _("InVesalius 3"),
+                wx.OK | wx.ICON_WARNING,
+            )
+            Publisher.sendMessage("SSAO preference changed", enabled=False)
             return
 
         # Don't enable SSAO during measurement mode (it interferes with picking)
@@ -1460,8 +1481,13 @@ class Viewer(wx.Panel):
             self.ssao_before_measurement = True
             return
 
-        # SSAO should only be applied to surfaces, not volume rendering
-        if not self.surface_added or self.raycasting_volume:
+        if not self.surface_added and not self.raycasting_volume:
+            return
+
+        if self.raycasting_volume:
+            Publisher.sendMessage("Set volume ambient occlusion", enabled=True)
+            self.ssao_enabled = True
+            self.UpdateRender()
             return
 
         render_window = self.interactor.GetRenderWindow()
@@ -1508,8 +1534,10 @@ class Viewer(wx.Panel):
         if not self.ssao_enabled:
             return
 
-        self.ren.SetPass(None)
-        self.ssao_pass = None
+        if self.ssao_pass is not None:
+            self.ren.SetPass(None)
+            self.ssao_pass = None
+        Publisher.sendMessage("Set volume ambient occlusion", enabled=False)
         self.ssao_enabled = False
 
         # Don't save to config here - only Preferences dialog should save
@@ -1524,12 +1552,11 @@ class Viewer(wx.Panel):
         session = ses.Session()
         ssao_enabled = session.GetConfig("ssao_enabled", False)
 
-        # Only apply if enabled in preferences, surface exists, and not already enabled
+        # Only apply if enabled in preferences, surface or volume exists, and not already enabled
         if (
             ssao_enabled
-            and self.surface_added
+            and (self.surface_added or self.raycasting_volume)
             and not self.ssao_enabled
-            and not self.raycasting_volume
         ):
             # Use a timer to retry SSAO application after the window has been rendered
             # This is needed because when loading from .inv3, the render window may not be ready yet
