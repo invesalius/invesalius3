@@ -4247,7 +4247,7 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
             self.OnMarkerFocused(evt=None)
 
     def OnMarkerListKeyDown(self, evt):
-        """Handle keyboard shortcuts on the marker list (Ctrl/Cmd+D to duplicate)."""
+        """Handle marker list shortcuts for duplicate and undo."""
         key_code = evt.GetKeyCode()
         if (
             key_code in (ord("D"), ord("d"))
@@ -4256,6 +4256,13 @@ class MarkersPanel(wx.Panel, ColumnSorterMixin):
         ):
             # Handle Ctrl+D for duplication
             self.OnMenuDuplicateMarker(None)
+        elif (
+            key_code in (ord("Z"), ord("z"))
+            and (evt.ControlDown() or evt.CmdDown())
+            and not evt.ShiftDown()
+        ):
+            if self.markers.UndoDelete():
+                return
 
         # Always skip the event to allow other handlers (like menu accelerators) to process it
         evt.Skip()
