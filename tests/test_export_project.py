@@ -94,3 +94,25 @@ def test_check_for_export_fails_on_unknown_extension(
     assert "Unsupported export format" in output
     assert "Saved" not in output
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("save_fails, expected_status", [(False, 0), (True, 1)])
+def test_batch_stl_export_exit_status(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], save_fails: bool, expected_status: int
+) -> None:
+    args = argparse.Namespace(export=None, export_to_all=str(tmp_path / "out"))
+    project = SimpleNamespace(presets=SimpleNamespace(thresh_ct={"Bone": (226, 3071)}))
+    save_error = FileNotFoundError("STL destination directory is missing") if save_fails else None
+
+    with (
+        patch("invesalius.project.Project", return_value=project),
+        patch("app.export", side_effect=save_error) as mock_export,
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        check_for_export(args)
+
+    assert exc_info.value.code == expected_status
+    mock_export.assert_called_once_with(
+        str(tmp_path / "out--Bone.stl"), (226, 3071), remove_surface=True
+    )
+    assert ("STL destination directory is missing" in capsys.readouterr().err) == save_fails
