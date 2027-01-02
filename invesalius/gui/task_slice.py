@@ -38,6 +38,7 @@ import invesalius.gui.dialogs as dlg
 import invesalius.gui.widgets.gradient as grad
 import invesalius.session as ses
 from invesalius import inv_paths
+from invesalius.gui.utils import get_task_panel_colours
 from invesalius.gui.widgets.inv_spinctrl import InvSpinCtrl
 from invesalius.i18n import tr as _
 from invesalius.project import Project
@@ -80,8 +81,8 @@ class InnerTaskPanel(scrolled.ScrolledPanel):
         self.select_all_active = False
         Publisher.subscribe(self.update_create_surface_button, "Update create surface button")
 
-        backgroud_colour = wx.Colour(255, 255, 255)
-        self.SetBackgroundColour(backgroud_colour)
+        background_colour, link_colour = get_task_panel_colours()
+        self.SetBackgroundColour(background_colour)
         self.SetAutoLayout(1)
 
         # Image(s) for buttons
@@ -101,7 +102,7 @@ class InnerTaskPanel(scrolled.ScrolledPanel):
         link_new_mask = hl.HyperLinkCtrl(self, -1, _("Create new mask"))
         link_new_mask.SetUnderlines(False, False, False)
         link_new_mask.SetBold(True)
-        link_new_mask.SetColours("BLACK", "BLACK", "BLACK")
+        link_new_mask.SetColours(link_colour, link_colour, link_colour)
         link_new_mask.SetBackgroundColour(self.GetBackgroundColour())
         link_new_mask.SetToolTip(tooltip)
         link_new_mask.AutoBrowse(False)

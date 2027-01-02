@@ -17,6 +17,7 @@
 #    detalhes.
 # --------------------------------------------------------------------
 import logging
+import sys
 from typing import TYPE_CHECKING
 
 import wx
@@ -71,3 +72,12 @@ if TYPE_CHECKING:
 def calc_width_needed(widget: "wx.Window", num_chars: int) -> int:
     width, height = widget.GetTextExtent("M" * num_chars)
     return width
+
+
+def get_task_panel_colours() -> tuple[wx.Colour, wx.Colour]:
+    if sys.platform == "darwin" and wx.SystemSettings.GetAppearance().IsDark():
+        return (
+            wx.SystemSettings.GetColour(wx.SYS_COLOUR_WINDOW),
+            wx.SystemSettings.GetColour(wx.SYS_COLOUR_WINDOWTEXT),
+        )
+    return wx.WHITE, wx.BLACK
