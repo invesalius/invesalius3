@@ -63,6 +63,7 @@ from invesalius.data.markers.marker import Marker, MarkerType
 from invesalius.data.markers.surface_geometry import SurfaceGeometry
 from invesalius.data.visualization.surface_painting_visualizer import SurfacePainting
 from invesalius.gui import deep_learning_seg_dialog
+from invesalius.gui.utils import get_task_panel_colours
 from invesalius.gui.widgets.fiducial_buttons import OrderedFiducialButtons
 from invesalius.i18n import tr as _
 from invesalius.navigation.fiducial_sides import EarCheck, check_image_ears
@@ -463,8 +464,9 @@ class ImportsPage(wx.Panel):
     def __init__(self, parent, nav_hub):
         wx.Panel.__init__(self, parent)
 
-        background_colour = wx.Colour(255, 255, 255)
+        background_colour, link_colour = get_task_panel_colours()
         self.SetBackgroundColour(background_colour)
+        self.link_colour = link_colour
 
         self.navigation = nav_hub
         self.BTN_IMPORT_LOCAL_NAV = wx.NewIdRef()
@@ -484,7 +486,7 @@ class ImportsPage(wx.Panel):
         link_import_local = hl.HyperLinkCtrl(self, -1, _("Import DICOM images..."))
         link_import_local.SetUnderlines(False, False, False)
         link_import_local.SetBold(True)
-        link_import_local.SetColours("BLACK", "BLACK", "BLACK")
+        link_import_local.SetColours(link_colour, link_colour, link_colour)
         link_import_local.SetBackgroundColour(background_colour)
         link_import_local.SetToolTip(tooltip)
         link_import_local.AutoBrowse(False)
@@ -495,7 +497,7 @@ class ImportsPage(wx.Panel):
         link_import_nifti = hl.HyperLinkCtrl(self, -1, _("Import NIFTI images..."))
         link_import_nifti.SetUnderlines(False, False, False)
         link_import_nifti.SetBold(True)
-        link_import_nifti.SetColours("BLACK", "BLACK", "BLACK")
+        link_import_nifti.SetColours(link_colour, link_colour, link_colour)
         link_import_nifti.SetBackgroundColour(background_colour)
         link_import_nifti.SetToolTip(tooltip)
         link_import_nifti.AutoBrowse(False)
@@ -506,7 +508,7 @@ class ImportsPage(wx.Panel):
         link_open_proj = hl.HyperLinkCtrl(self, -1, _("Open an existing project..."))
         link_open_proj.SetUnderlines(False, False, False)
         link_open_proj.SetBold(True)
-        link_open_proj.SetColours("BLACK", "BLACK", "BLACK")
+        link_open_proj.SetColours(link_colour, link_colour, link_colour)
         link_open_proj.SetBackgroundColour(background_colour)
         link_open_proj.SetToolTip(tooltip)
         link_open_proj.AutoBrowse(False)
@@ -647,7 +649,7 @@ class ImportsPage(wx.Panel):
             # Create corresponding hyperlink
             proj_link = hl.HyperLinkCtrl(self, -1, label)
             proj_link.SetUnderlines(False, False, False)
-            proj_link.SetColours("BLACK", "BLACK", "BLACK")
+            proj_link.SetColours(self.link_colour, self.link_colour, self.link_colour)
             proj_link.SetBackgroundColour(self.GetBackgroundColour())
             proj_link.AutoBrowse(False)
             proj_link.UpdateLink()
