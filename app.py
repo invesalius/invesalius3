@@ -583,8 +583,8 @@ def check_for_export(args, suffix="", remove_surfaces=False):
                     export(path_, threshold_range, remove_surface=True)
         except Exception:
             traceback.print_exc()
-        finally:
-            exit(0)
+            raise SystemExit(1) from None
+        raise SystemExit(0)
 
     if args.export_project:
         from invesalius.project import Project
